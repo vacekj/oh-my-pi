@@ -29,6 +29,7 @@ import type { AvailableSlashCommandSource } from "../../slash-commands/available
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { AgentProgress } from "../../task/task-details";
 import type { RpcModelPickerResult } from "./rpc-model-picker";
+import type { SystemPromptDescription } from "../../system-prompt-sources";
 import type { SubagentEventPayload, SubagentLifecyclePayload, SubagentProgressPayload } from "../../task";
 import type { TodoPhase } from "../../tools/details/todo";
 import type { LogoutAccount } from "../view-model/overlays/logout-account-selector";
@@ -245,6 +246,8 @@ export interface RpcSessionState {
 	todoPhases: TodoPhase[];
 	/** For session dump / export (plain-text parity with /dump). */
 	systemPrompt?: string[];
+	/** Which input produced which text of `systemPrompt`; null when the live prompt is not one the session built. */
+	systemPromptSources?: SystemPromptDescription | null;
 	dumpTools?: Array<{ name: string; description: string; parameters: unknown; examples?: readonly ToolExample[] }>;
 	/** Current context window usage. */
 	contextUsage?: ContextUsage;

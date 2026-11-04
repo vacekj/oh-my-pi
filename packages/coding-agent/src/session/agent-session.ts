@@ -275,6 +275,7 @@ import { cfgSecretsEnabled, isSecretsScannerEnabled } from "../secrets/settings"
 import { releaseSharpshooterSession } from "../sharpshooter/backend";
 import { flushSharpshooterExtraction } from "../sharpshooter/extract";
 import { toolReadsSkillUris } from "../system-prompt";
+import type { SystemPromptDescription } from "../system-prompt-sources";
 import {
 	AUTO_THINKING,
 	parseConfiguredThinkingLevel,
@@ -1161,6 +1162,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	activeVoiceCall?: symbol;
 	/** Entries of tools mounted as bash commands; empty when none are mounted. */
 	getToolCommandEntries: () => Array<{ name: string; summary: string }>;
+	readonly #describeSystemPrompt: ((prompt: readonly string[]) => SystemPromptDescription | null) | undefined;
 	readonly yieldQueue: YieldQueue;
 	editStore?: EditStore;
 
@@ -3078,6 +3080,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			return thunks;
 		});
 		this.getToolCommandEntries = config.getToolCommandEntries ?? (() => []);
+		this.#describeSystemPrompt = config.describeSystemPrompt;
 		const sessionToolsHost: SessionToolsHost = {
 			agent: this.agent,
 			sessionManager: this.sessionManager,
@@ -8423,6 +8426,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Sources committed with the base prompt; the context viewer verifies them against {@link systemPrompt}. */
 	get systemPromptSources(): SystemPromptSources | undefined {
 		return this.#tools.systemPromptSources;
+	}
+
+	/**
+	 * Which input produced which text of {@link systemPrompt}. `null` when the
+	 * live prompt is not one this session built (an extension replaced it for
+	 * the turn); `undefined` when the session builds no manifests.
+	 */
+	get systemPromptDescription(): SystemPromptDescription | null | undefined {
+		return this.#describeSystemPrompt?.(this.agent.state.systemPrompt);
 	}
 
 	/** Base system prompt blocks the next turn builds on, before any `before_agent_start` override. */

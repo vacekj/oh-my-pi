@@ -1701,7 +1701,19 @@ export async function buildSessionOptions(
 	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
 
 	applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
-	if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
+	if (resolvedSystemPromptTemplate !== undefined) {
+		options.systemPromptTemplate = resolvedSystemPromptTemplate;
+		options.systemPromptTemplatePath = templatePath;
+	}
+	// resolvePromptInput returns a literal unchanged and a readable path's contents.
+	if (options.customSystemPrompt !== undefined && systemPromptSource !== undefined) {
+		if (discoveredOverride?.kind === "text" || resolvedSystemPrompt !== systemPromptSource) {
+			options.customSystemPromptPath = systemPromptSource;
+		}
+	}
+	if (options.appendSystemPrompt !== undefined && appendPromptSource && resolvedAppendPrompt !== appendPromptSource) {
+		options.appendSystemPromptPath = appendPromptSource;
+	}
 	// First-input titling and replan-driven title refresh both read this one field.
 	if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
 

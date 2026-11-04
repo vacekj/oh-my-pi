@@ -59,6 +59,7 @@ import type { SettingsGatedToolDelta, SystemPromptRebuilder } from "./session-to
 import type { AdvisorToolFactory } from "./session-advisors";
 import type { CostGateApi } from "./cost-gate";
 import type { SessionManager } from "./session-manager";
+import type { SystemPromptDescription } from "../system-prompt-sources";
 
 /** Maximum time the interactive shutdown path waits for memory-backend writes (Mnemopi consolidation, Hindsight's last retain). */
 export const SHUTDOWN_CONSOLIDATE_BUDGET_MS = 1_500;
@@ -388,6 +389,8 @@ export interface AgentSessionConfig {
 	getToolCommandEntries?: () => Array<{ name: string; summary: string }>;
 	/** Tool command presentation state backed by the canonical tool map. */
 	toolCommands?: ToolCommandState;
+	/** Source manifest of a system prompt this session built; null when `prompt` is not one of its builds. */
+	describeSystemPrompt?: (prompt: readonly string[]) => SystemPromptDescription | null;
 	/** Names pinned top-level during runtime repartitioning. */
 	presentationPinnedToolNames?: ReadonlySet<string>;
 	/** Whether enabled MCP tools present as eval namespaces (`mcp.evalNamespaces`); read at every apply. */
