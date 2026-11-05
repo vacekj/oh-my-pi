@@ -82,6 +82,7 @@ import { supportsExternalThinking, ThinkTool } from "./think";
 import { TodoTool } from "./todo";
 import { WriteTool } from "./write";
 import type * as VibeTools from "./vibe";
+import { ModelsTool } from "./models";
 import { WaitTool } from "./wait";
 import { isMountableAsToolCommand, resolveToolCommand, type ToolCommandState } from "./tool-commands";
 import { YieldTool } from "./yield";
@@ -633,6 +634,7 @@ export const BUILTIN_TOOLS: Record<BuiltinToolName, ToolFactory> = {
 	context_notes: ContextNotesTool.createIf,
 	new_context: NewContextTool.createIf,
 	task: s => TaskTool.create(s),
+	models: s => new ModelsTool(s),
 	wait: s => new WaitTool(s),
 	todo: s => new TodoTool(s),
 	web_search: s => new WebSearchTool(s),
@@ -763,6 +765,9 @@ async function buildBuiltinToolPlan(
 	// Auto-include AST counterparts when their text-based sibling is present.
 	// Restricted callers own the active list and must not have it widened.
 	if (requestedTools && !restrictToolNames) {
+		if ((requestedTools.includes("task") || requestedTools.includes("eval")) && !requestedTools.includes("models")) {
+			requestedTools.push("models");
+		}
 		if (
 			cfgCompactionExperimentalContextManagement.get(session.settings) &&
 			requestedTools.includes("read") &&

@@ -2,17 +2,10 @@
  * Approval for the per-call `model` selector on task items, eval `agent()` and
  * `workpool()`.
  *
- * A model-facing selector may only pick a chat model the operator already
- * names: a configured chat role's value, the selected agent's own frontmatter
- * model (only when that agent is bundled or user-level), or the parent's live
- * model. Glob values route roles as usual but never grant. Grants come from
- * {@link Settings.grantAuthority}, which
- * leaves out project settings: a repository's files are writable by the agent,
- * so they and subagent-injected settings can only narrow the result (allowlist,
- * disabled agents). Catalog membership, credentials, built-in role defaults,
- * project agent frontmatter, other agents' frontmatter and saved transcripts
- * grant nothing. `task.perCallModelAllow`, when set, narrows the result to the
- * exact models it lists.
+ * Operator settings choose configured grants or all available chat models.
+ * Settings.grantAuthority excludes project and subagent-injected layers,
+ * which may narrow access but cannot grant it. The exact per-call allowlist
+ * applies in both modes. Availability and credentials are checked separately.
  */
 import type { Api, Model } from "@oh-my-pi/pi-ai";
 import type { AgentSource } from "./task-details";
@@ -31,7 +24,12 @@ import {
 } from "../config/model-resolver";
 import { isKindRole } from "../config/model-roles";
 import type { Settings } from "../config/settings";
-import { cfgTaskDisabledAgents, cfgTaskPerCallModelAllow } from "./settings";
+import {
+	availableSubagentModelsEnabled,
+	cfgTaskDefaultModel,
+	cfgTaskDisabledAgents,
+	cfgTaskPerCallModelAllow,
+} from "./settings";
 
 /** A per-call model request could not be dispatched or restored. */
 export class PerCallModelError extends Error {
@@ -133,7 +131,7 @@ function modelGrantPatterns(source: string | string[] | undefined, settings: Set
 	return [...patterns];
 }
 
-function configuredRoleGrantPatterns(settings: Settings): PerCallModelAdvertisement["roles"] {
+function configuredRoleGrantPatterns(settings: Settings): { role: string; patterns: string[] }[] {
 	return Object.entries(settings.getModelRoles()).flatMap(([role, value]) => {
 		if (isKindRole(role)) return [];
 		const patterns = modelGrantPatterns(value, settings);
@@ -158,7 +156,7 @@ function allowlistsAdmitIdentity(allowlists: string[][], identity: string): bool
 	return allowlists.every(allow => allowlistAdmitsIdentity(allow, identity));
 }
 
-/** A non-exact role value resolves by the same preferences for approval and advertisement. */
+/** Resolve a non-exact grant using the captured selection preferences. */
 function resolveGrantPattern(
 	pattern: string,
 	chat: Model<Api>[],
@@ -289,6 +287,7 @@ function perCallModelGrantPatterns(grants: PerCallModelGrants): string[] {
 	return [
 		...new Set([
 			...configuredRoleGrantPatterns(settings).flatMap(({ patterns }) => patterns),
+			...modelGrantPatterns(cfgTaskDefaultModel.get(settings), settings),
 			...modelGrantPatterns(trustedAgent ? grants.agentModel : undefined, settings),
 			...modelGrantPatterns(grants.parentModelPattern, settings),
 		]),
@@ -303,6 +302,7 @@ function computeGranted(
 	catalog: Model<Api>[],
 ): boolean {
 	if (!allowlistsAdmitIdentity(perCallAllowlists(grants.settings), target)) return false;
+	if (availableSubagentModelsEnabled(grants.settings)) return true;
 	return perCallModelGrantPatterns(grants).some(pattern => {
 		// Full-catalog literals win even when unavailable, so :low and [1m] never broaden a grant.
 		const exact = exactIdentity(pattern, catalog);
@@ -331,6 +331,14 @@ export function assertPerCallModelApproved(
 	registry: ApprovalRegistry,
 ): void {
 	const target = formatModelStringWithRouting(model);
+	const chat = registry.getAvailable("chat");
+	// Unavailability is never cached: a login can make the model available without a settings change.
+	if (
+		!chat.some(candidate => candidate.provider === model.provider && candidate.id === model.id) &&
+		!findOpenRouterRouteVariant(formatModelString(model), chat)
+	) {
+		throw new PerCallModelUnavailableError(`Per-call model ${target} is not an available chat model.`);
+	}
 	let cache = decisionCache.get(grants);
 	if (!cache || !isCurrent(cache, grants.settings, registry)) {
 		cache = {
@@ -343,14 +351,6 @@ export function assertPerCallModelApproved(
 	}
 	let granted = cache.decisions.get(target);
 	if (granted === undefined) {
-		const chat = registry.getAvailable("chat");
-		// Unavailability is never cached: a login can make the model available without a settings change.
-		if (
-			!chat.some(candidate => candidate.provider === model.provider && candidate.id === model.id) &&
-			!findOpenRouterRouteVariant(formatModelString(model), chat)
-		) {
-			throw new PerCallModelUnavailableError(`Per-call model ${target} is not an available chat model.`);
-		}
 		granted = computeGranted(target, grants, chat, cache.catalog);
 		cache.decisions.set(target, granted);
 	}
@@ -359,6 +359,6 @@ export function assertPerCallModelApproved(
 		? " It must also be listed in task.perCallModelAllow."
 		: "";
 	throw new PerCallModelError(
-		`Per-call model ${target} is not approved for agent "${grants.agentName}": use a model named by a chat role configured outside project settings, the selected agent's own frontmatter (bundled or user-level agents only), or the parent's model.${allowGuidance} Catalog or credentials alone do not approve a model.`,
+		`Per-call model ${target} is not approved for agent "${grants.agentName}" under task.modelAccess.${allowGuidance} Use the models tool to list selectable models and policy restrictions.`,
 	);
 }

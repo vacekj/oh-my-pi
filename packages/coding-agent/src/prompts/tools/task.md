@@ -57,25 +57,13 @@ Run one agent synchronously.
 - `effort`: `"lo"`|`"med"`|`"hi"` by how open-ended the problem is.
 {% endif %}
 {% if perCallModelEnabled %}
-- `model`: one exact `provider/model-id[@upstream][:level]` string for this spawn only{% if batchEnabled %}; per `tasks[]` item{% endif %}.
-  - `@upstream` pins an aggregator route and is part of the model identity.
-  - Only operator-approved models; no roles, arrays, globs or partial IDs.
-  - Approved:
-{% for modelRole in perCallModelAdvertisement.roles %}
-    - {{ modelRole.patterns | join("`, `") | wrap("`", "`") }} ({{ modelRole.role }})
-{% endfor %}
-{% if not perCallModelAdvertisement.parentModelWithheld %}
-    - your own current model
-{% endif %}
-    - the selected bundled/user agent's own configured model
-  - A listed glob approves matching exact IDs; write the exact ID, NEVER the glob.
-{% if perCallModelAdvertisement.allowlist %}
-  - Allowlist: {{ perCallModelAdvertisement.allowlist | join("`, `") | wrap("`", "`") }} (must also be approved).
-{% endif %}
-  - An agent's `task.agentModelOverrides` entry or user-chosen effort conflicts with `model`.
-  - Omit unless needed.
+- `model`: one exact `provider/model-id[@upstream][:level]` for this spawn{% if batchEnabled %}, per `tasks[]` item{% endif %}.
+  - Omit for the configured default.
+  - Use `models` to discover live selectable models, defaults, supported reasoning levels and restrictions; no roles, arrays, globs or partial IDs.
+  - An explicit selection overrides agent defaults.
+  - A user's explicit `^model:level` tag fixes that mention agent's model and effort; omit `model` when spawning it.
   - Requested model unavailable → stop and report; NEVER substitute another.
-  - Every request requires an approved model; retry fallback, context promotion and prewalk are off.
+  - Every request rechecks policy; retry fallback, context promotion and prewalk are off.
 {% endif %}
 {% if structured %}
 - `schemaMode`: default permissive warns after retries; strict fails.

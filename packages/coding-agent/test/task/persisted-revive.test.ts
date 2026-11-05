@@ -828,7 +828,7 @@ describe("persisted subagent revival", () => {
 
 	// Bundled and user frontmatter share one trust branch; bundled stands for both. Mention agents
 	// of the root session grant its direct children.
-	it.each(["bundled", "role", "root mention"] as const)(
+	it.each(["bundled", "role", "catalog", "root mention"] as const)(
 		"keeps current %s grants for a per-call worker without a live parent",
 		async grant => {
 			const target = mockModel(grant === "root mention" ? "mentioned" : "independent");
@@ -851,7 +851,13 @@ describe("persisted subagent revival", () => {
 				cwd,
 				grant === "root mention" ? ref : { ...ref, parentId: "unavailable-parent" },
 				{
-					settings: Settings.isolated(grant === "role" ? { modelRoles: { review: "mock/independent" } } : {}),
+					settings: Settings.isolated(
+						grant === "role"
+							? { modelRoles: { review: "mock/independent" } }
+							: grant === "catalog"
+								? { "task.modelAccess": "available" }
+								: {},
+					),
 					modelRegistry,
 					sessionAgents: grant === "root mention" ? mentionAgents(cwd, [target], modelRegistry) : [],
 				},

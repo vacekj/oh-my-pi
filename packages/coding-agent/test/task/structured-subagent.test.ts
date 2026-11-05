@@ -868,11 +868,6 @@ describe("per-call model preflight", () => {
 		["a non-chat model while discovery is running", pick("mock/painter", { refreshing: true }), /image model/],
 		["an unapproved model", pick("mock/target", { config: { modelRoles: {} } }), /not approved/],
 		[
-			"a model for an agent with an override",
-			pick("mock/target", { config: { ...REVIEW, "task.agentModelOverrides": { worker: "mock/target" } } }),
-			/conflicts with task\.agentModelOverrides/,
-		],
-		[
 			"a model for a level-tagged agent, even its own selector",
 			pick("mock/target:high", {
 				config: { "task.maxEffort": "low" },
@@ -885,6 +880,46 @@ describe("per-call model preflight", () => {
 		const error = await resolvePerCall(perCallCase).catch((cause: unknown) => cause);
 		expect(error).toBeInstanceOf(StructuredSubagentError);
 		expect(error).toMatchObject({ kind: "preflight", message: expect.stringMatching(message) });
+	});
+
+	it.each(["task", "eval"] as const)("lets an explicit %s model override every configured default", async invocationKind => {
+		mockDiscovery({ ...AGENT, model: ["mock/frontmatter"] });
+		const caller = perCallSession({
+			config: {
+				"task.modelAccess": "available",
+				"task.defaultModel": "mock/global",
+				"task.agentModelOverrides": { worker: "mock/agent-default" },
+			},
+		});
+		const selected = await resolveEffectiveSubagentPolicy(
+			request({ session: caller, invocationKind, perCallModel: "mock/target:high" }),
+		);
+		expect(selected.modelOverride).toEqual(["mock/target:high"]);
+		const omitted = await resolveEffectiveSubagentPolicy(request({ session: caller, invocationKind }));
+		expect(omitted.modelOverride).toEqual(["mock/agent-default"]);
+	});
+
+	it("uses the global default for general-purpose agents without replacing specialist defaults", async () => {
+		const caller = perCallSession({ config: { "task.defaultModel": "mock/global:high" } });
+		mockDiscovery({ ...AGENT, model: ["@task"] });
+		expect((await resolveEffectiveSubagentPolicy(request({ session: caller }))).modelOverride).toEqual([
+			"mock/global:high",
+		]);
+		mockDiscovery({ ...AGENT, model: ["mock/specialist"] });
+		expect((await resolveEffectiveSubagentPolicy(request({ session: caller }))).modelOverride).toEqual([
+			"mock/specialist",
+		]);
+	});
+
+	it("refuses a spawn hook that substitutes an explicit model before starting a worker", async () => {
+		mockDiscovery();
+		const caller = perCallSession({ config: { "task.modelAccess": "available" } });
+		caller.emitBeforeSubagentSpawn = async () => ({ model: "mock/another:high" });
+		const dispatch = vi.spyOn(executorModule, "runSubprocess");
+		await expect(runStructuredSubagent(request({ session: caller, perCallModel: "mock/target:high" }))).rejects.toThrow(
+			"cannot replace an explicitly selected",
+		);
+		expect(dispatch).not.toHaveBeenCalled();
 	});
 
 	it.each(["SDK overlay", "nested subagent"])("reloads removed on-disk role grants through an %s", async kind => {
