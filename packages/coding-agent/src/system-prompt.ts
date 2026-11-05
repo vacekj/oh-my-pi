@@ -676,8 +676,6 @@ export interface BuildSystemPromptOptions {
 	mountedCommands?: Array<{ name: string; summary: string; dynamic?: boolean }>;
 	/** Inlined `--help` sections and the one-line catalog for mounted commands. */
 	toolCommandDocs?: string;
-	/** Whether Auto-QA grievance reporting is enabled; renders the `report_issue` note. */
-	autoQaEnabled?: boolean;
 	/** ovnfs command when its binary is found (`ovnfsCommand`); renders the separate-checkout guidance. */
 	ovnfs?: string;
 	/**
@@ -808,7 +806,6 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		encourageEdits = true,
 		mountedCommands = [],
 		toolCommandDocs = "",
-		autoQaEnabled = false,
 		ovnfs,
 		subagent = false,
 		activeRepoContext: providedActiveRepoContext,
@@ -1385,7 +1382,6 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 				},
 				toolCommandDocs,
 			),
-			autoQaEnabled,
 			// The guidance pastes it into shell commands: always single-quoted, so no path character splits or expands it.
 			ovnfs: ovnfs && quotePosixArgument(ovnfs),
 			subagent,
@@ -1487,7 +1483,6 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			["securityEnabled", securityEnabled],
 			["settingsApproval", settingsApproval],
 			["outReplies", outReplies],
-			["autoQaEnabled", autoQaEnabled],
 			["subagent", subagent],
 		];
 		manifest = {

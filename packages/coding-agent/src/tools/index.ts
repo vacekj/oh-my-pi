@@ -38,7 +38,6 @@ export * from "./memory-reflect";
 export * from "./memory-retain";
 export * from "./models";
 export * from "./read";
-export * from "./report-tool-issue";
 export * from "./resolve";
 export type { FindingPriority, FindingDetails, SubmitReviewDetails } from "../task/task-details";
 export * from "./security-scan";

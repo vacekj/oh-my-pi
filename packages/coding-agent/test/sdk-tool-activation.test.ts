@@ -1120,14 +1120,6 @@ describe("createAgentSession defaultInactive tool activation", () => {
 		expect(session.getActiveToolNames()).toEqual(["read", "sdk_custom_tool"]);
 	});
 
-	it("renders report-issue guidance only for unrestricted sessions", async () => {
-		const settings = () => Settings.isolated({ "dev.autoqa": true });
-		const normal = await open({ settings: settings() });
-		const restricted = await open({ settings: settings(), toolNames: ["read"], restrictToolNames: true });
-		expect(promptText(normal)).toContain("report_issue");
-		expect(promptText(restricted)).not.toContain("report_issue");
-	});
-
 	it("ignores an inherited MCP manager when MCP is disabled", async () => {
 		const session = await open({ enableMCP: false, mcpManager: inheritedManager });
 		expect(promptText(session)).not.toContain("private-server");

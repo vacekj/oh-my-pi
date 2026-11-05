@@ -14,7 +14,7 @@ import { TempDir } from "@oh-my-pi/pi-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 // `--no-tools` must give the model exactly the `--tools` names. It used to clear
-// only the built-in list, so auto-learn, memory, Auto-QA, MCP, extension and
+// only the built-in list, so auto-learn, memory, MCP, extension and
 // custom tools still reached the model and `-p --no-tools` runs wrote managed
 // skills and long-term memories into the real profile.
 
@@ -55,7 +55,7 @@ describe("--no-tools", () => {
 		await tempDir.remove();
 	});
 
-	it("enables only the named built-ins despite auto-learn, memory, Auto-QA, MCP, extension and custom tools", async () => {
+	it("enables only the named built-ins despite auto-learn, memory, MCP, extension and custom tools", async () => {
 		// Auto-learn plus mnemopi is the profile that widened the list with
 		// manage_skill, learn, recall, retain, reflect and memory_edit.
 		const settings = Settings.isolated({
@@ -63,7 +63,6 @@ describe("--no-tools", () => {
 			"memory.backend": "mnemopi",
 			"mnemopi.noEmbeddings": true,
 			"mnemopi.llmMode": "none",
-			"dev.autoqa": true,
 		});
 		const modelRegistry = new ModelRegistry(authStorage, tempDir.join("models.yml"));
 		const sessionManager = SessionManager.inMemory(tempDir.path());
@@ -91,7 +90,7 @@ describe("--no-tools", () => {
 
 		expect(session.getEnabledToolNames()).toEqual(["read"]);
 		const prompt = session.systemPrompt.join("\n");
-		for (const absent of ["manage_skill", "long-term memory", "report_issue"]) expect(prompt).not.toContain(absent);
+		for (const absent of ["manage_skill", "long-term memory"]) expect(prompt).not.toContain(absent);
 	});
 
 	it("rejects explicit extensions, which a --no-tools session would not load", () => {

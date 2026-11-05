@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import * as pythonKernel from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import { toolCommandNames } from "@oh-my-pi/pi-coding-agent/exec/tool-command-host";
 import { createTools, resolveBuiltinToolPlan, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 
 Bun.env.PI_PYTHON_SKIP_CHECK = "1";
@@ -13,7 +12,6 @@ function createTestSession(overrides: Partial<ToolSession> = {}, settings: Recor
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
 		settings: Settings.isolated({
-			"dev.autoqa": false,
 			"lsp.formatOnWrite": true,
 			"bashInterceptor.enabled": true,
 			...settings,
@@ -212,16 +210,6 @@ describe("createTools", () => {
 		for (const name of ["bash", "launch", "glob", "grep", "ast_grep", "ast_edit", "web_search", "browser"]) {
 			expect(names).not.toContain(name);
 		}
-	});
-
-	it("presents report_issue top-level without bash and as a command with it when Auto-QA is on", async () => {
-		const topLevel = createTestSession({}, { "dev.autoqa": true });
-		expect((await createTools(topLevel, ["read"])).map(tool => tool.name)).toEqual(["read", "report_issue"]);
-		expect(topLevel.toolCommands).toBeUndefined();
-
-		const withBash = createTestSession({}, { "dev.autoqa": true });
-		expect((await createTools(withBash, ["bash", "read"])).map(tool => tool.name)).not.toContain("report_issue");
-		expect(toolCommandNames(withBash)).toContain("report_issue");
 	});
 
 	it("records active tools on the original session object", async () => {

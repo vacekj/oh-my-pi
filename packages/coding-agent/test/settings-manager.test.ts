@@ -46,8 +46,6 @@ import {
 import {
 	cfgTodoReminders,
 	cfgTodoRemindersMax,
-	cfgDevAutoqa,
-	cfgDevAutoqaConsent,
 } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import {
 	cfgTaskMaxConcurrency,
@@ -230,30 +228,14 @@ const migrationCases: MigrationCase[] = [
 		{ "find.enabled": "on", "glob.enabled": false },
 	],
 	[
-		{ dev: { autoqa: { consent: "granted" } }, todo: { reminders: { max: 5 } } },
-		{ "dev.autoqaConsent": "granted", "dev.autoqa": true, "todo.remindersMax": 5, "todo.reminders": true },
+		{ todo: { reminders: { max: 5 } } },
+		{ "todo.remindersMax": 5, "todo.reminders": true },
 		undefined,
-		["dev.autoqa", "todo.reminders"],
+		["todo.reminders"],
 	],
-	[
-		`"dev.autoqa.consent": denied\n"todo.reminders.max": 2\n`,
-		{ "dev.autoqaConsent": "denied", "todo.remindersMax": 2, "todo.reminders": true },
-		undefined,
-		["dev.autoqa"],
-	],
-	[
-		{
-			dev: { autoqa: { consent: "denied" }, autoqaConsent: "granted" },
-			todo: { reminders: { max: 1 }, remindersMax: 9 },
-		},
-		{ "dev.autoqaConsent": "granted", "todo.remindersMax": 9 },
-		undefined,
-		["dev.autoqa"],
-	],
-	[
-		`dev:\n  autoqa: true\n"dev.autoqa.consent": unset\ntodo:\n  reminders: false\n"todo.reminders.max": 4\n`,
-		{ "dev.autoqa": true, "dev.autoqaConsent": "unset", "todo.reminders": false, "todo.remindersMax": 4 },
-	],
+	[`"todo.reminders.max": 2\n`, { "todo.remindersMax": 2, "todo.reminders": true }],
+	[{ todo: { reminders: { max: 1 }, remindersMax: 9 } }, { "todo.remindersMax": 9 }],
+	[`todo:\n  reminders: false\n"todo.reminders.max": 4\n`, { "todo.reminders": false, "todo.remindersMax": 4 }],
 	// Dead BM25-discovery keys have no mapping: tools.commands keeps its own default.
 	[
 		{ tools: { discoveryMode: "off", essentialOverride: ["read"] }, mcp: { discoveryMode: "auto" } },
@@ -1369,19 +1351,20 @@ describe("Settings", () => {
 			}
 		});
 
-		it("persists migrated consent/max keys and drops legacy nested parents on save", async () => {
-			await writeSettings({ dev: { autoqa: { consent: "denied" } }, todo: { reminders: { max: 1 } } });
+		it("persists the migrated max key and drops dead auto-QA keys on save", async () => {
+			await Bun.write(
+				getConfigPath(),
+				`dev:\n  autoqa: false\n  autoqaConsent: denied\n  autoqaPush:\n    token: secret\n"dev.autoqa.consent": granted\ntodo:\n  reminders:\n    max: 1\n`,
+			);
 
 			const onDisk = await saveTouched(await init());
 
-			expect(onDisk.dev).toEqual({ autoqaConsent: "denied" });
+			expect(onDisk.dev).toBeUndefined();
 			expect(onDisk.todo).toEqual({ remindersMax: 1 });
 			expect(onDisk["dev.autoqa.consent"]).toBeUndefined();
 			expect(onDisk["todo.reminders.max"]).toBeUndefined();
 
 			const reloaded = await Settings.loadIsolated({ cwd: projectDir, agentDir });
-			expect(cfgDevAutoqaConsent.get(reloaded)).toBe("denied");
-			expect(cfgDevAutoqa.isConfigured(reloaded)).toBe(false);
 			expect(cfgTodoRemindersMax.get(reloaded)).toBe(1);
 			expect(cfgTodoReminders.get(reloaded)).toBe(true);
 		});

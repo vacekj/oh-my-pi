@@ -1,7 +1,7 @@
 /**
  * omp settings every metaharness launch path pins, so a run measures the model on
- * its task alone: no messaging with other omp instances, no `report_issue` tool,
- * no marketplace update checks, and no model name in the system prompt.
+ * its task alone: no messaging with other omp instances, no marketplace update
+ * checks, and no model name in the system prompt.
  *
  * Harbor merges them under `--setting` values (`runner.ts`), TB and compaction
  * write them into `config.yml`, and the edit/scope adapters pass them as
@@ -13,7 +13,6 @@ import { YAML } from "bun";
 /** Benchmark-neutral values keyed by setting id. */
 export const BENCH_SETTINGS: Readonly<Record<string, unknown>> = {
 	"task.crossInstance": false,
-	"dev.autoqa": false,
 	"marketplace.autoUpdate": "off",
 	includeModelInPrompt: false,
 };

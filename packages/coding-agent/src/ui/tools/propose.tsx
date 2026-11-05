@@ -44,7 +44,5 @@ export function labelPresenter(title: string, field: string): ToolPresenter<Reco
 }
 
 export const proposePresenter = labelPresenter("Propose", "title");
-export const reportIssuePresenter = labelPresenter("Report Tool Issue", "report");
 
 registerToolPresenter("propose", proposePresenter);
-registerToolPresenter("report_issue", reportIssuePresenter);
