@@ -11,6 +11,7 @@ import type { MCPServer } from "../discovery";
 import { loadCapability } from "../discovery";
 import { readMCPConfigFile } from "./config-writer";
 import { builtinDropFor, type MCPDroppedServer, type MCPTransformContext } from "./transforms";
+import { getMcpSessionOverrides } from "./session-overrides";
 import type { MCPConfigFile, MCPServerConfig } from "./types";
 
 /** Options for loading MCP configs */
@@ -143,6 +144,7 @@ function convertToLegacyConfig(server: MCPServer): MCPServerConfig {
  * @param options Load options
  */
 export async function loadAllMCPConfigs(cwd: string, options?: LoadMCPConfigsOptions): Promise<LoadMCPConfigsResult> {
+	const sessionOverrides = getMcpSessionOverrides();
 	const enableProjectConfig = options?.enableProjectConfig ?? true;
 	const filterExa = options?.filterExa ?? true;
 	const filterBrowser = options?.filterBrowser ?? false;
@@ -199,6 +201,8 @@ export async function loadAllMCPConfigs(cwd: string, options?: LoadMCPConfigsOpt
 	const suppressServer = (server: MCPServer & { _source: SourceMeta }): boolean => {
 		const owner = !claimed.has(server.name);
 		claimed.add(server.name);
+		// A session switch outranks every default, in both directions.
+		if (Object.hasOwn(sessionOverrides, server.name)) return !sessionOverrides[server.name];
 		if (server.name === options?.activate) return false;
 		if (!isMcpServerEnabled(server.name, server, overrideLists)) return true;
 		const forced = overrideLists.enabledServers.has(server.name);
@@ -241,6 +245,7 @@ export async function loadAllMCPConfigs(cwd: string, options?: LoadMCPConfigsOpt
 	let sources: Record<string, SourceMeta> = {};
 	for (const server of result.items) {
 		configs[server.name] = convertToLegacyConfig(server);
+		if (Object.hasOwn(sessionOverrides, server.name)) configs[server.name]!.enabled = sessionOverrides[server.name];
 		sources[server.name] = server._source;
 	}
 

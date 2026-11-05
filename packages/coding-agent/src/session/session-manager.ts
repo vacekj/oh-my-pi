@@ -1405,6 +1405,11 @@ export class SessionManager {
 			sessionId,
 			release: this.#storage.claimSession(sessionId, sessionFile, options) ?? undefined,
 		};
+		if (!this.#sessionClaim.release && process.env.OMP_STRICT_SESSION_LOCK === "1") {
+			throw new Error(
+				"Session is locked by another process. Open it read-only or wait for that process to release it.",
+			);
+		}
 	}
 
 	/**
@@ -5054,6 +5059,7 @@ export class SessionManager {
 			throwIfMissing: options?.throwIfMissing,
 			newSession: { parentSession: options?.parentSession, forkTrigger: options?.forkTrigger },
 		});
+		if (process.env.OMP_STRICT_SESSION_LOCK === "1") manager.#claimSession();
 		return manager;
 	}
 

@@ -588,6 +588,7 @@ import type { AgentCostSnapshot, AgentTreeSpend } from "../modes/view-model/over
 import { registerPersistedSubagents } from "../registry/persisted-agents";
 import type { SessionObserverRegistry } from "../task/session-observer-registry";
 import { promptDigestOfEntry, SessionTools, type SessionToolsHost } from "./session-tools";
+import { getSessionPromptParts } from "./prompt-sections";
 import { resolveWebsocketPreference } from "./settings-stream-fn";
 import type { ShakeMode, ShakeResult } from "./shake-types";
 import { ToolChoiceQueue } from "./tool-choice-queue";
@@ -10638,7 +10639,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			const basePreparation = await this.#tools.buildSystemPromptForAgentStart(prompt, isCurrent, signal);
 			laps.lap("systemPromptMs");
 			if (!isCurrent()) return cancelled;
-			const result = await this.#extensionRunner?.emitBeforeAgentStart(prompt, images, basePreparation.systemPrompt);
+			const additionalParts = getSessionPromptParts();
+			const preparedPrompt = additionalParts.length
+				? [...basePreparation.systemPrompt, ...additionalParts]
+				: basePreparation.systemPrompt;
+			const extensionResult = await this.#extensionRunner?.emitBeforeAgentStart(prompt, images, preparedPrompt);
+			const result = {
+				...extensionResult,
+				systemPrompt: extensionResult?.systemPrompt ?? (additionalParts.length ? preparedPrompt : undefined),
+			};
 			laps.lap("hooksMs");
 			if (!isCurrent()) return cancelled;
 			// Overrides are opaque replacements, not string patches. Re-run only policy preparation

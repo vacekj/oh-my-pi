@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
 import "@oh-my-pi/pi-coding-agent/discovery";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { setMcpSessionOverrides } from "@oh-my-pi/pi-coding-agent/mcp/session-overrides";
 
 const CONNECTION = { type: "http", url: "https://mcp.example/mcp" } as const;
 
@@ -64,6 +65,24 @@ describe("MCP scope filtering precedes connection-equivalence deduplication", ()
 			expect(result.sources.project?.level).toBe("project");
 		},
 	);
+	afterEach(() => {
+		setMcpSessionOverrides({});
+	});
+
+	test("session switches override defaults and restore them without changing files", async () => {
+		await writeMcpJson(path.join(dirs.project, ".omp"), { isolated: { ...CONNECTION, enabled: false } });
+		await writeMcpJson(dirs.agent, {});
+		const file = path.join(dirs.project, ".omp", "mcp.json");
+		const original = await Bun.file(file).text();
+		setMcpSessionOverrides({ isolated: true });
+		const enabledResult = await loadAllMCPConfigs(dirs.project, { filterExa: false });
+		expect(enabledResult.configs.isolated?.enabled).toBe(true);
+		setMcpSessionOverrides({ isolated: false });
+		expect((await loadAllMCPConfigs(dirs.project, { filterExa: false })).configs.isolated).toBeUndefined();
+		setMcpSessionOverrides({});
+		expect((await loadAllMCPConfigs(dirs.project, { filterExa: false })).configs.isolated).toBeUndefined();
+		expect(await Bun.file(file).text()).toBe(original);
+	});
 
 	test("effective extension roots survive scopeless MCP rediscovery", async () => {
 		await using extension = await TempDir.create("@omp-mcp-extension-");
