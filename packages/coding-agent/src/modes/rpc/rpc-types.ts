@@ -29,7 +29,7 @@ import type { AvailableSlashCommandSource } from "../../slash-commands/available
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { AgentProgress } from "../../task/task-details";
 import type { RpcModelPickerResult } from "./rpc-model-picker";
-import type { SystemPromptDescription } from "../../system-prompt-sources";
+import type { PromptFilter, SystemPromptDescription } from "../../system-prompt-sources";
 import type { SubagentEventPayload, SubagentLifecyclePayload, SubagentProgressPayload } from "../../task";
 import type { TodoPhase } from "../../tools/details/todo";
 import type { LogoutAccount } from "../view-model/overlays/logout-account-selector";
@@ -78,7 +78,8 @@ export type RpcCommand =
 	// State
 	| { id?: string; type: "get_state" }
 	| { id?: string; type: "set_mcp_overrides"; overrides: Record<string, boolean> }
-	| { id?: string; type: "set_prompt_sections"; sections: string[] }
+	| { id?: string; type: "set_prompt_sections"; sections: Array<string | { title: string; text: string }> }
+	| { id?: string; type: "set_prompt_filter"; filter: PromptFilter }
 	| { id?: string; type: "set_fast_mode"; enabled: boolean }
 	| { id?: string; type: "set_slow_mode"; enabled: boolean }
 	| {
@@ -507,6 +508,7 @@ export type RpcResponse =
 	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }
 	| { id?: string; type: "response"; command: "set_mcp_overrides"; success: true }
 	| { id?: string; type: "response"; command: "set_prompt_sections"; success: true }
+	| { id?: string; type: "response"; command: "set_prompt_filter"; success: true }
 	| {
 			id?: string;
 			type: "response";

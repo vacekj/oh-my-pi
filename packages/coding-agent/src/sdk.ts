@@ -203,6 +203,7 @@ import { MCP_CONNECTION_STATUS_EVENT_CHANNEL, type McpConnectionStatusEvent } fr
 import { resolveMCPToolAlias } from "./mcp/tool-bridge";
 import { createSessionMemoryRuntimeContext, resolveMemoryBackend } from "./memory-backend";
 import { cfgMemoryBackend } from "./memory-backend/settings";
+import { getSessionPromptFilter } from "./session/prompt-sections";
 import { type AppendPromptPart, SystemPromptManifestLog } from "./system-prompt-sources";
 import { MEMORY_BACKEND_TOOL_NAMES } from "./memory-backend/tool-names";
 import type { MnemopiSessionStateApi } from "./mnemopi/state";
@@ -4945,6 +4946,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				reactions: agentKind === "main" && options.hasUI === true && cfgTuiReactions.get(settings),
 				encourageEdits: cfgEncourageEdits.get(settings),
 				activeRepoContext,
+				promptFilter: agentKind === "main" ? getSessionPromptFilter() : undefined,
 			});
 
 			if (typeof options.systemPrompt !== "function") {
@@ -5958,7 +5960,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			systemPromptSources,
 			getToolCommandEntries: () => (toolSession.toolCommands ? toolCommandEntries(toolSession.toolCommands) : []),
 			toolCommands: toolSession.toolCommands,
-			describeSystemPrompt: prompt => systemPromptManifests.describe(prompt),
+			describeSystemPrompt: (prompt, appended, removed) => systemPromptManifests.describe(prompt, appended, removed),
 			presentationPinnedToolNames,
 			bindsMcpToEval,
 			evalBoundToolNames: initialEvalBoundToolNames,

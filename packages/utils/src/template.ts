@@ -2,7 +2,7 @@
  * Prompt template engine: a strict subset of Jinja2 with renderer-owned layout.
  *
  * `{{ expr }}` outputs a value, `{% … %}` is a statement (`if`/`elif`/`else`, `for`, `set`,
- * `filter`, `block`, `raw`) and `{# … #}` is a comment. Scope is lexical; there are no helpers,
+ * `filter`, `block`, `section`, `raw`) and `{# … #}` is a comment. Scope is lexical; there are no helpers,
  * partials or HTML escaping.
  *
  * Two things differ from Jinja2 on purpose:
@@ -76,6 +76,55 @@ export interface RenderOptions {
 	name?: string;
 	/** Optional substitutions for source text only; returned values bypass template parsing. */
 	substituteText?: (literal: string) => Iterable<string | { value: string }>;
+	/** Report `{% section %}` blocks in {@link Rendered.sections}, and leave out or replace them. */
+	sections?: SectionOptions;
+}
+
+/** Hooks for the `{% section name, title %}…{% endsection %}` blocks of one render. */
+export interface SectionOptions {
+	/** Whether a section, or a stretch of top-level text (see `text`), renders. Default: yes. */
+	include?(name: string): boolean;
+	/** Text to render instead of a section's or text stretch's own body. */
+	replace?(name: string): string | undefined;
+	/**
+	 * Name of the template text outside every top-level section. The stretch before the first
+	 * top-level section is `text`; the one after the n-th is `text/<n+1>`. Unset: not reported.
+	 */
+	text?: string;
+}
+
+/** A conditional that had to hold, or fail, for a section to render. */
+export interface SectionCondition {
+	/** The test as the template spells it (`"read" in tools`). */
+	readonly text: string;
+	/** The test had to fail: the section is in a later branch or the `else`. */
+	readonly negated: boolean;
+	/** What the test evaluated to. */
+	readonly value: unknown;
+	/** Root names the test reads (`tools` for `"read" in tools`). */
+	readonly roots: readonly string[];
+}
+
+/** A section a render reached, or a stretch of top-level text. */
+export interface RenderedSection {
+	readonly name: string;
+	readonly title: string;
+	/** Template text outside every top-level section, named by {@link SectionOptions.text}. */
+	readonly text: boolean;
+	/** 1-based source lines of the opening and closing tags; for text, the whole template. */
+	readonly startLine: number;
+	readonly endLine: number;
+	/** Index in the section list of the enclosing section, or -1. */
+	readonly parent: number;
+	/** The conditionals inside the enclosing section, outermost first, that held for this one. */
+	readonly conditions: readonly SectionCondition[];
+	/** False when {@link SectionOptions.include} left it out. */
+	readonly included: boolean;
+	/** True when {@link SectionOptions.replace} supplied its text. */
+	readonly replaced: boolean;
+	/** UTF-16 range of its first to last non-blank line; empty when it rendered nothing. */
+	readonly start: number;
+	readonly end: number;
 }
 
 /** UTF-16 range of the lines one `for` iteration rendered for a tracked item. */
@@ -89,6 +138,8 @@ export interface TemplateMark {
 export interface Rendered {
 	readonly text: string;
 	readonly marks: readonly TemplateMark[];
+	/** Sections in the order they opened, when {@link RenderOptions.sections} is set. */
+	readonly sections?: readonly RenderedSection[];
 }
 
 type BinaryOp = "??" | "or" | "and" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "~" | "+" | "-";
@@ -113,7 +164,7 @@ type Node =
 	| { t: "comment" }
 	/** `indent` is set when the tag stands alone on its line: the value is laid out as a block. */
 	| { t: "output"; expr: Expr; code: string; at: number; indent?: string }
-	| { t: "if"; branches: { test: Expr; body: Node[] }[]; otherwise: Node[] }
+	| { t: "if"; branches: { test: Expr; code: string; body: Node[] }[]; otherwise: Node[] }
 	| {
 			t: "for";
 			targets: string[];
@@ -128,7 +179,8 @@ type Node =
 	  }
 	| { t: "set"; name: string; expr?: Expr; body: Node[] }
 	| { t: "filter"; name: string; args: Expr[]; body: Node[]; at: number }
-	| { t: "block"; name: string; body: Node[] };
+	| { t: "block"; name: string; body: Node[] }
+	| { t: "section"; name: Expr; title?: Expr; body: Node[]; startLine: number; endLine: number };
 
 type Token =
 	| { kind: "text"; value: string }
@@ -461,7 +513,19 @@ function trimLoopEnd(node: Node & { t: "for" }, source: string, open: number, en
 	last.value = trimmed;
 }
 
-type OpenTag = { tag: "if" | "for" | "set" | "filter" | "block"; node: Node; parent: Node[]; at: number };
+type OpenTag = { tag: "if" | "for" | "set" | "filter" | "block" | "section"; node: Node; parent: Node[]; at: number };
+
+/** 1-based line of `offset` in `source`. */
+function lineOf(source: string, offset: number): number {
+	let line = 1;
+	for (let index = source.indexOf("\n"); index >= 0 && index < offset; index = source.indexOf("\n", index + 1)) line++;
+	return line;
+}
+
+/** Test source of an `if`/`elif` tag. */
+function testCode(code: string): string {
+	return code.trim().replace(/^(?:el)?if\s+/, "");
+}
 
 function parse(source: string): Node[] {
 	const root: Node[] = [];
@@ -493,11 +557,12 @@ function parse(source: string): Node[] {
 			};
 			if (parser.eatName("if")) {
 				const body: Node[] = [];
-				open("if", { t: "if", branches: [{ test: parser.expression(), body }], otherwise: [] }, body);
+				const branch = { test: parser.expression(), code: testCode(token.code), body };
+				open("if", { t: "if", branches: [branch], otherwise: [] }, body);
 			} else if (parser.eatName("elif")) {
 				if (top?.t !== "if" || target === top.otherwise) parser.fail("`elif` outside `if`", at);
 				const body: Node[] = [];
-				top.branches.push({ test: parser.expression(), body });
+				top.branches.push({ test: parser.expression(), code: testCode(token.code), body });
 				target = body;
 			} else if (parser.eatName("else")) {
 				if ((top?.t !== "if" && top?.t !== "for") || target === top.otherwise) {
@@ -529,6 +594,12 @@ function parse(source: string): Node[] {
 			} else if (parser.eatName("block")) {
 				const body: Node[] = [];
 				open("block", { t: "block", name: parser.name(), body }, body);
+			} else if (parser.eatName("section")) {
+				const body: Node[] = [];
+				const name = parser.expression();
+				const title = parser.eatOp(",") ? parser.expression() : undefined;
+				const line = lineOf(source, token.open);
+				open("section", { t: "section", name, title, body, startLine: line, endLine: line }, body);
 			} else if (parser.eatName("slot")) {
 				target.push({ t: "block", name: parser.name(), body: [] });
 			} else if (parser.eatName("endif")) close("if", at);
@@ -540,7 +611,10 @@ function parse(source: string): Node[] {
 				close("for", at);
 			} else if (parser.eatName("endset")) close("set", at);
 			else if (parser.eatName("endfilter")) close("filter", at);
-			else if (parser.eatName("endblock")) {
+			else if (parser.eatName("endsection")) {
+				if (top?.t === "section") top.endLine = lineOf(source, token.open);
+				close("section", at);
+			} else if (parser.eatName("endblock")) {
 				close("block", at);
 				if (!parser.done) parser.name();
 			} else parser.fail(`Unknown tag \`{% ${token.code.trim()} %}\``, at);
@@ -593,6 +667,8 @@ class Writer {
 	#pendingBlank = false;
 	#fence?: string;
 	#placed = false;
+	/** Drops everything that arrives, for a section or text stretch that is left out or replaced. */
+	muted = false;
 
 	/** Whether the next text starts a line. */
 	get atLineStart(): boolean {
@@ -601,11 +677,13 @@ class Writer {
 
 	/** Record that a statement or comment tag sits on the current line. */
 	statement(): void {
+		if (this.muted) return;
 		this.#statement = true;
 	}
 
 	/** Record that an output tag sits on the current line. */
 	output(): void {
+		if (this.muted) return;
 		this.#output = true;
 	}
 
@@ -683,7 +761,7 @@ class Writer {
 
 	/** Append template text. */
 	text(text: string): void {
-		if (!text) return;
+		if (!text || this.muted) return;
 		this.#placed = false;
 		let start = 0;
 		for (;;) {
@@ -700,6 +778,7 @@ class Writer {
 
 	/** Append an interpolated value inline. */
 	value(value: string): void {
+		if (this.muted) return;
 		this.#placed = false;
 		let start = 0;
 		for (;;) {
@@ -716,6 +795,7 @@ class Writer {
 
 	/** A placed block already ended its last line; its first separator newline joins the next line. */
 	separator(value: string): void {
+		if (this.muted) return;
 		if (this.#placed) {
 			this.#placed = false;
 			this.#pendingBlank = false;
@@ -740,6 +820,7 @@ class Writer {
 	 * every line after the first gets the tag's `indent`.
 	 */
 	block(value: string, indent: string): void {
+		if (this.muted) return;
 		const lines = value.split("\n");
 		let first = 0;
 		let last = lines.length - 1;
@@ -756,13 +837,14 @@ class Writer {
 
 	/** A default anchor body may end inline; its contributions are separate blocks. */
 	endBlock(): void {
+		if (this.muted) return;
 		if (!this.atLineStart) this.#endLine();
 		if (this.lines.length) this.#pendingBlank = true;
 	}
 
 	/** Insert authored blocks without interpreting their opaque values. */
 	place(layout: Layout, level: number | undefined, marks: LineMark[]): void {
-		if (!layout.lines.length) return;
+		if (!layout.lines.length || this.muted) return;
 		this.#emptyHeading = undefined;
 		if (this.#pendingBlank && this.lines.length) this.#separate();
 		this.#pendingBlank = false;
@@ -800,7 +882,7 @@ class Writer {
 
 	/** Insert uninterpreted text as a block; it cannot change heading or fence state. */
 	placeText(text: string): void {
-		if (!text) return;
+		if (!text || this.muted) return;
 		this.#emptyHeading = undefined;
 		if (this.#pendingBlank && this.lines.length) this.#separate();
 		this.#pendingBlank = false;
@@ -811,11 +893,12 @@ class Writer {
 	}
 
 	/** Flush the final line and rebase layout metadata when a section disappears. */
-	finish(marks: LineMark[] = []): Layout {
+	finish(marks: LineMark[] = [], sections?: LineMark[]): Layout {
+		this.muted = false;
 		if (this.#text || this.#valueEnd > 0 || this.#output) this.#endLine();
 		if (this.#valueEndsLine) this.lines.push("");
 		if (this.#emptyHeading) this.#omitted.push(this.#emptyHeading.line);
-		if (this.#omitted.length === 0) return { lines: this.lines, headings: this.headings, marks };
+		if (this.#omitted.length === 0) return { lines: this.lines, headings: this.headings, marks, sections };
 
 		const lines: string[] = [];
 		const offsets: number[] = [];
@@ -846,6 +929,11 @@ class Writer {
 					level: heading.level,
 				})),
 			marks: marks.map(mark => ({ item: mark.item, start: offsets[mark.start], end: offsets[mark.end] })),
+			sections: sections?.map(mark => ({
+				item: mark.item,
+				start: offsets[Math.min(mark.start, offsets.length - 1)],
+				end: offsets[Math.min(mark.end, offsets.length - 1)],
+			})),
 		};
 	}
 }
@@ -939,7 +1027,33 @@ class Scope {
 
 type LineMark = { item: unknown; start: number; end: number };
 type Heading = { line: number; level: number };
-type Layout = { lines: readonly string[]; headings: readonly Heading[]; marks: readonly LineMark[] };
+type Layout = {
+	lines: readonly string[];
+	headings: readonly Heading[];
+	marks: readonly LineMark[];
+	/** Line ranges of reported sections; `item` is the section's {@link SectionRecord}. */
+	sections?: readonly LineMark[];
+};
+
+type SectionRecord = Omit<RenderedSection, "start" | "end">;
+
+/** Section reporting state of one render. */
+type SectionState = {
+	options: SectionOptions;
+	records: SectionRecord[];
+	marks: LineMark[];
+	/** Indices in `records` of the sections being rendered, outermost first. */
+	open: number[];
+	/** Conditionals around the current position, outermost first. */
+	conditions: SectionCondition[];
+	/** Length of `conditions` when each open section began. */
+	conditionBase: number[];
+	/** Source lines of the template, for text stretches. */
+	lines: number;
+	stretches: number;
+	/** The text stretch being rendered, with the mark it reports and any replacement. */
+	stretch?: { mark: LineMark; replacement?: string };
+};
 
 const MARKDOWN_HEADING = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
 
@@ -950,6 +1064,7 @@ type RenderContext = {
 	marks: LineMark[];
 	slots?: ReadonlyMap<string, Slot>;
 	substituteText?: RenderOptions["substituteText"];
+	sections?: SectionState;
 };
 
 /** Templates can read own data fields, never invoke values or traverse prototypes. */
@@ -1118,7 +1233,7 @@ function iterate(node: Node & { t: "for" }, scope: Scope, context: RenderContext
 /** Render `nodes` into a string of their own, as `{% set x %}…{% endset %}` and filter blocks need. */
 function capture(nodes: Node[], scope: Scope, context: RenderContext): string {
 	const writer = new Writer();
-	renderNodes(nodes, scope, writer, { ...context, tracked: undefined, marks: [] });
+	renderNodes(nodes, scope, writer, { ...context, tracked: undefined, marks: [], sections: undefined });
 	return writer.finish().lines.join("\n");
 }
 
@@ -1132,6 +1247,136 @@ function place(placement: Placement, writer: Writer, context: RenderContext): vo
 	}
 	if (typeof placement.part === "string") writer.placeText(placement.part);
 	else writer.place(placement.part.layout(context.tracked), placement.level ?? placement.part.level, context.marks);
+}
+
+/** Root names an expression reads. */
+function rootNames(expr: Expr, into: Set<string>): Set<string> {
+	switch (expr.t) {
+		case "name":
+			into.add(expr.name);
+			break;
+		case "attr":
+			rootNames(expr.object, into);
+			break;
+		case "index":
+			rootNames(expr.object, into);
+			rootNames(expr.index, into);
+			break;
+		case "not":
+		case "negate":
+		case "defined":
+			rootNames(expr.operand, into);
+			break;
+		case "binary":
+			rootNames(expr.left, into);
+			rootNames(expr.right, into);
+			break;
+		case "conditional":
+			rootNames(expr.test, into);
+			rootNames(expr.consequent, into);
+			if (expr.alternate) rootNames(expr.alternate, into);
+			break;
+		case "filter":
+			rootNames(expr.input, into);
+			for (const argument of expr.args) rootNames(argument, into);
+			break;
+		case "list":
+			for (const item of expr.items) rootNames(item, into);
+			break;
+		case "dict":
+			for (const [key, value] of expr.entries) {
+				rootNames(key, into);
+				rootNames(value, into);
+			}
+			break;
+	}
+	return into;
+}
+
+/** Starts the text stretch after a top-level section (or the template's start). */
+function beginStretch(sections: SectionState, writer: Writer): void {
+	const base = sections.options.text;
+	if (base === undefined) return;
+	const index = sections.stretches++;
+	const name = index === 0 ? base : `${base}/${index + 1}`;
+	const included = sections.options.include?.(name) ?? true;
+	const replacement = included ? sections.options.replace?.(name) : undefined;
+	const record: SectionRecord = {
+		name,
+		title: "",
+		text: true,
+		startLine: 1,
+		endLine: sections.lines,
+		parent: -1,
+		conditions: [],
+		included,
+		replaced: replacement !== undefined,
+	};
+	sections.records.push(record);
+	const mark: LineMark = { item: record, start: writer.lines.length, end: writer.lines.length };
+	sections.marks.push(mark);
+	sections.stretch = { mark, replacement };
+	writer.muted = !included || replacement !== undefined;
+}
+
+/** Ends the current text stretch, placing its replacement. */
+function endStretch(sections: SectionState, writer: Writer): void {
+	const stretch = sections.stretch;
+	if (!stretch) return;
+	sections.stretch = undefined;
+	if (writer.muted) {
+		writer.muted = false;
+		if (stretch.replacement) {
+			writer.endBlock();
+			stretch.mark.start = writer.lines.length;
+			writer.placeText(stretch.replacement);
+		}
+	}
+	stretch.mark.end = writer.lines.length + (writer.atLineStart ? 0 : 1);
+}
+
+function renderSection(node: Node & { t: "section" }, scope: Scope, writer: Writer, context: RenderContext): void {
+	writer.statement();
+	const sections = context.sections;
+	if (!sections) {
+		renderNodes(node.body, scope, writer, context);
+		writer.statement();
+		return;
+	}
+	const name = stringify(evaluate(node.name, scope, context), node.name, context);
+	const title = node.title ? stringify(evaluate(node.title, scope, context), node.title, context) : name;
+	const topLevel = sections.open.length === 0;
+	if (topLevel) endStretch(sections, writer);
+	const included = sections.options.include?.(name) ?? true;
+	const replacement = included ? sections.options.replace?.(name) : undefined;
+	const record: SectionRecord = {
+		name,
+		title,
+		text: false,
+		startLine: node.startLine,
+		endLine: node.endLine,
+		parent: sections.open.at(-1) ?? -1,
+		conditions: sections.conditions.slice(sections.conditionBase.at(-1) ?? 0),
+		included,
+		replaced: replacement !== undefined,
+	};
+	const index = sections.records.push(record) - 1;
+	const mark: LineMark = { item: record, start: writer.lines.length, end: writer.lines.length };
+	sections.marks.push(mark);
+	if (replacement !== undefined) writer.block(replacement, "");
+	else if (included) {
+		sections.open.push(index);
+		sections.conditionBase.push(sections.conditions.length);
+		try {
+			renderNodes(node.body, scope, writer, context);
+		} finally {
+			sections.open.pop();
+			sections.conditionBase.pop();
+		}
+	}
+	writer.statement();
+	mark.end = writer.lines.length + (writer.atLineStart ? 0 : 1);
+	if (topLevel) beginStretch(sections, writer);
 }
 
 function renderNodes(nodes: Node[], scope: Scope, writer: Writer, context: RenderContext): void {
@@ -1170,11 +1415,41 @@ function renderNodes(nodes: Node[], scope: Scope, writer: Writer, context: Rende
 			}
 			case "if": {
 				writer.statement();
-				const branch = node.branches.find(candidate => isTruthy(evaluate(candidate.test, scope, context)));
-				renderNodes(branch ? branch.body : node.otherwise, scope, writer, context);
+				const values: unknown[] = [];
+				let chosen = -1;
+				for (const branch of node.branches) {
+					const value = evaluate(branch.test, scope, context);
+					values.push(value);
+					if (isTruthy(value)) {
+						chosen = values.length - 1;
+						break;
+					}
+				}
+				const body = chosen >= 0 ? node.branches[chosen].body : node.otherwise;
+				const sections = context.sections;
+				if (sections && body.length > 0) {
+					const base = sections.conditions.length;
+					values.forEach((value, index) => {
+						const branch = node.branches[index];
+						sections.conditions.push({
+							text: branch.code,
+							negated: index !== chosen,
+							value,
+							roots: [...rootNames(branch.test, new Set())],
+						});
+					});
+					try {
+						renderNodes(body, scope, writer, context);
+					} finally {
+						sections.conditions.length = base;
+					}
+				} else renderNodes(body, scope, writer, context);
 				writer.statement();
 				break;
 			}
+			case "section":
+				renderSection(node, scope, writer, context);
+				break;
 			case "for": {
 				writer.statement();
 				let items = iterate(node, scope, context);
@@ -1378,6 +1653,11 @@ function signature(nodes: readonly Node[]): Signature {
 					blocks.add(node.name);
 					walk(node.body, locals, guarded, required);
 					break;
+				case "section":
+					visit(node.name, locals, guarded, required);
+					if (node.title) visit(node.title, locals, guarded, required);
+					walk(node.body, locals, guarded, required);
+					break;
 				case "filter":
 					for (const argument of node.args) visit(argument, locals, guarded, required);
 					walk(node.body, locals, guarded, required);
@@ -1433,8 +1713,8 @@ export class Template {
 		const layout = this.layout(params, options, slots);
 		const { lines } = layout;
 		const marks: TemplateMark[] = [];
-		if (layout.marks.length > 0) {
-			const offsets: number[] = [];
+		const offsets: number[] = [];
+		if (layout.marks.length > 0 || layout.sections) {
 			let offset = 0;
 			for (const line of lines) {
 				offsets.push(offset);
@@ -1449,7 +1729,19 @@ export class Template {
 					marks.push({ item: mark.item, start: offsets[first], end: offsets[last] + lines[last].length });
 			}
 		}
-		return { text: lines.join("\n"), marks };
+		const text = lines.join("\n");
+		if (!layout.sections) return { text, marks };
+		const sections = layout.sections.map((mark): RenderedSection => {
+			const record = mark.item as SectionRecord;
+			let first = mark.start;
+			let last = Math.min(mark.end, lines.length) - 1;
+			while (first <= last && !NON_BLANK.test(lines[first])) first++;
+			while (last >= first && !NON_BLANK.test(lines[last])) last--;
+			if (first <= last) return { ...record, start: offsets[first], end: offsets[last] + lines[last].length };
+			const at = mark.start < lines.length ? offsets[mark.start] : text.length;
+			return { ...record, start: at, end: at };
+		});
+		return { text, marks, sections };
 	}
 
 	/** Render lines and structural metadata without flattening them to a string. */
@@ -1461,8 +1753,22 @@ export class Template {
 			marks: [],
 			slots,
 			substituteText: options.substituteText,
+			sections: options.sections
+				? {
+						options: options.sections,
+						records: [],
+						marks: [],
+						open: [],
+						conditions: [],
+						conditionBase: [],
+						lines: this.source.replace(/\n$/, "").split("\n").length,
+						stretches: 0,
+					}
+				: undefined,
 		};
 		const writer = new Writer();
+		const { sections } = context;
+		if (sections) beginStretch(sections, writer);
 		// `set` writes to the child scope, never to the caller's params.
 		try {
 			renderNodes(this.#nodes, new Scope(Object.create(null), new Scope(params)), writer, context);
@@ -1470,7 +1776,8 @@ export class Template {
 			if (options.name && error instanceof TemplateError) error.message = `${options.name}: ${error.message}`;
 			throw error;
 		}
-		return writer.finish(context.marks);
+		if (sections) endStretch(sections, writer);
+		return writer.finish(context.marks, sections?.marks);
 	}
 }
 
@@ -1537,6 +1844,11 @@ export class PromptDocument<Blocks extends string = string> {
 	/** Render Markdown with the current anchor contents. */
 	render(): string {
 		return this.template.render(this.context, this.options, this.#slots).text;
+	}
+
+	/** Render with extra options (section hooks, tracked objects) and the current anchor contents. */
+	renderWith(options: RenderOptions): Rendered {
+		return this.template.render(this.context, { ...this.options, ...options }, this.#slots);
 	}
 
 	/** Render Markdown and record the placed ranges of tracked objects. */

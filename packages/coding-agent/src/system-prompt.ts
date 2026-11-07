@@ -42,10 +42,20 @@ import type { SystemPromptSource, SystemPromptSources } from "./session/context-
 import type { ActiveRepoContext } from "./modes/view-model/status-line/host";
 import {
 	type AppendPromptPart,
+	declaresSections,
+	droppedRoots,
+	type LocatedTemplate,
 	type LocateResult,
 	locateSources,
+	markedSections,
+	NO_PROMPT_FILTER,
+	type PromptFilter,
+	type PromptSectionRef,
+	promptFilterDrops,
 	SourceMarker,
 	type SystemPromptManifest,
+	sectionOptions,
+	wholeBlockSection,
 } from "./system-prompt-sources";
 import { resolveActiveRepoContext } from "./utils/active-repo-context";
 import { normalizePromptPath } from "./utils/prompt-path";
@@ -580,6 +590,12 @@ export interface BuildSystemPromptOptions {
 	appendSystemPromptPath?: string;
 	/** Setting id each option was read from (`{ personality: "personality" }`), for the source manifest. */
 	optionSettings?: Partial<Record<keyof BuildSystemPromptOptions, string>>;
+	/**
+	 * Sections to leave out of the prompt (`exclude`), or the only ones to keep
+	 * (`only`; the sections around a kept one render their own text). Inputs a
+	 * filter removes are dropped from the template data. Default: keep everything.
+	 */
+	promptFilter?: PromptFilter;
 	/** Inline full tool descriptors in the system prompt. Default: false */
 	inlineToolDescriptors?: boolean;
 	/**
@@ -704,6 +720,10 @@ export interface BuildSystemPromptResult {
 }
 
 type SourceIdentity = Pick<SystemPromptSource, "id" | "kind" | "label" | "path">;
+
+const SYSTEM_PROMPT_TEMPLATE_FILE = "src/prompts/system/system-prompt.md";
+const CUSTOM_PROMPT_TEMPLATE_FILE = "src/prompts/system/custom-system-prompt.md";
+const PROJECT_PROMPT_TEMPLATE_FILE = "src/prompts/system/project-prompt.md";
 
 /** Drops the leading whitespace `String.trim` removes, shifting ranges with it. */
 function trimTracked(rendered: prompt.TrackedRender): prompt.TrackedRender {
@@ -1185,19 +1205,24 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	// objects), the tracking one the source manifest.
 	const templateData = (mark: SourceMarker) => {
 		const tracking = mark.tracking;
+		// A filter removes inputs from the data; without one, the plain data keeps
+		// the very objects upstream source tracking follows.
+		const keep = <T>(items: readonly T[], id: (item: T) => string): T[] =>
+			mark.filtering ? items.filter(item => !mark.dropped(id(item))) : (items as T[]);
+		const environmentKept = mark.dropped("workstation") ? [] : environment;
 		const userAppend = mark.wrap(
 			{ id: "user-append", kind: "user-append", label: "Appended system prompt", path: appendPromptPath },
 			resolvedAppendPrompt,
 		);
 		const markedAppend = appendPromptParts
 			? composeAppendPrompt(
-					appendPromptParts.map(({ text, ...info }) => mark.wrap(info, text)),
+					keep(appendPromptParts, part => part.id).map(({ text, ...info }) => mark.wrap(info, text)),
 					userAppend,
 				)
 			: userAppend;
-		const lastEnvironment = environment.length - 1;
+		const lastEnvironment = environmentKept.length - 1;
 		const [workstationOpen, workstationClose] =
-			environment.length > 0
+			environmentKept.length > 0
 				? mark.around({ id: "workstation", kind: "workstation", label: "Workstation" })
 				: ["", ""];
 		return {
@@ -1223,17 +1248,15 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			appendPrompt: markedAppend ?? "",
 			tools: [...new Set([...toolNames, ...mountedCommands.map(mounted => mounted.name)])],
 			toolInfo: tracking
-				? toolInfo.map(tool => {
+				? keep(toolInfo, tool => `tool:${tool.internalName}`).map(tool => {
 						const [open, close] = mark.around({
 							id: `tool:${tool.internalName}`,
 							kind: "tool",
 							label: tool.internalName,
 						});
-						return tool.label
-							? { ...tool, label: open + tool.label, name: tool.name + close }
-							: { ...tool, name: open + tool.name + close };
+						return { ...tool, name: open + tool.name + close };
 					})
-				: toolInfo,
+				: keep(toolInfo, tool => `tool:${tool.internalName}`),
 			toolInventory: mark.wrap(
 				{ id: "tool-inventory", kind: "tool-inventory", label: "Tool catalog" },
 				toolInventory,
@@ -1242,13 +1265,13 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			toolListMode,
 			toolRefs,
 			environment: tracking
-				? environment.map((entry, index) => ({
+				? environmentKept.map((entry, index) => ({
 						label: index === 0 ? workstationOpen + entry.label : entry.label,
 						value: index === lastEnvironment ? entry.value + workstationClose : entry.value,
 					}))
-				: environment,
+				: environmentKept,
 			contextFiles: tracking
-				? promptContextFiles.map(file => ({
+				? keep(promptContextFiles, file => `context-file:${file.path}`).map(file => ({
 						...file,
 						content: mark.wrap(
 							{
@@ -1263,13 +1286,14 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 							file.content,
 						),
 					}))
-				: promptContextFiles,
+				: keep(promptContextFiles, file => `context-file:${file.path}`),
 			agentsMdSearch: {
-				files: agentsMdFiles.map(file =>
+				files: keep(agentsMdFiles, file => `nested-context:${file}`).map(file =>
 					mark.wrap({ id: `nested-context:${file}`, kind: "nested-context", label: file, path: file }, file),
 				),
 			},
-			workspaceTree: tracking
+			workspaceTree:
+				tracking || mark.filtering
 				? {
 						...workspaceTree,
 						rendered: mark.wrap(
@@ -1284,7 +1308,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 					}
 				: workspaceTree,
 			hasSkillUriAccess,
-			internalUrls: internalUrls.map(entry =>
+			internalUrls: keep(internalUrls, entry => `internal-url:${entry.scheme}`).map(entry =>
 				mark.wrap(
 					{ id: `internal-url:${entry.scheme}`, kind: "internal-url", label: `${entry.scheme}://` },
 					entry.line,
@@ -1292,7 +1316,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			),
 			internalUrlReference: InternalUrlRouter.instance().reference(),
 			skills: tracking
-				? filteredSkills.map(skill => {
+				? keep(filteredSkills, skill => `skill:${skill.name}`).map(skill => {
 						const [open, close] = mark.around({
 							id: `skill:${skill.name}`,
 							kind: "skill",
@@ -1303,9 +1327,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 						});
 						return { ...skill, name: open + skill.name, description: skill.description + close };
 					})
-				: filteredSkills,
+				: keep(filteredSkills, skill => `skill:${skill.name}`),
 			rules: tracking
-				? (rules ?? []).map(rule => {
+				? keep(rules ?? [], rule => `rule:${rule.name}`).map(rule => {
 						const [open, close] = mark.around({
 							id: `rule:${rule.name}`,
 							kind: "rule",
@@ -1314,9 +1338,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 						});
 						return { ...rule, name: open + rule.name, description: (rule.description ?? "") + close };
 					})
-				: (rules ?? []),
+				: keep(rules ?? [], rule => `rule:${rule.name}`),
 			alwaysApplyRules: tracking
-				? injectedAlwaysApplyRules.map(rule => ({
+				? keep(injectedAlwaysApplyRules, rule => `always-apply-rule:${rule.name}`).map(rule => ({
 						...rule,
 						content: mark.wrap(
 							{
@@ -1328,9 +1352,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 							rule.content,
 						),
 					}))
-				: injectedAlwaysApplyRules,
+				: keep(injectedAlwaysApplyRules, rule => `always-apply-rule:${rule.name}`),
 			cwd: promptCwd,
-			additionalWorkspaceRoots: workspaceRoots.map(root =>
+			additionalWorkspaceRoots: keep(workspaceRoots, root => `workspace-root:${root}`).map(root =>
 				mark.wrap({ id: `workspace-root:${root}`, kind: "workspace-root", label: root, path: root }, root),
 			),
 			model: includeModelInPrompt
@@ -1387,35 +1411,123 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			subagent,
 		};
 	};
-	const data = templateData(SourceMarker.plain());
-	let rendered: prompt.TrackedRender;
-	try {
-		// A user-authored template renders missing values as nothing; bundled ones are strict.
-		rendered = prompt.renderTracked(selectedTemplate, data, sourceItems, {
-			lenient: !resolvedCustomPrompt && resolvedSystemPromptTemplate !== undefined,
+	const filter = options.promptFilter ?? NO_PROMPT_FILTER;
+	const filtered = filter.mode === "only" || filter.ids.length > 0;
+	const gateSettings: Record<string, string> = { ...optionSettings };
+	if (optionSettings.intentField) gateSettings.intentTracing = optionSettings.intentField;
+	const lenient = () => !resolvedCustomPrompt && resolvedSystemPromptTemplate !== undefined;
+	const mainTemplate = (): LocatedTemplate => ({
+		file: resolvedCustomPrompt
+			? CUSTOM_PROMPT_TEMPLATE_FILE
+			: resolvedSystemPromptTemplate !== undefined
+				? (templatePath ?? templateFile ?? "(inline template)")
+				: SYSTEM_PROMPT_TEMPLATE_FILE,
+		source: selectedTemplate,
+		text: "text",
+		whole: { id: "template:root", title: "System prompt template" },
+	});
+	const projectTemplate: LocatedTemplate = {
+		file: PROJECT_PROMPT_TEMPLATE_FILE,
+		source: projectPromptTemplate,
+		text: "project/text",
+	};
+	// A template without sections is one section as a whole: the filter removes all of it or none.
+	const wholeDropped = (marker: SourceMarker) =>
+		!declaresSections(selectedTemplate) && marker.dropped("template:root");
+	const renderMainDetailed = (marker: SourceMarker, data: ReturnType<typeof templateData>): prompt.Rendered => {
+		const rendered = prompt.renderDetailed(selectedTemplate, data, {
+			lenient: lenient(),
 			name: templateFile,
+			sections: sectionOptions(marker, mainTemplate()),
 		});
-	} catch (error) {
-		if (resolvedSystemPromptTemplate === undefined) throw error;
-		if (options.systemPromptTemplate !== undefined) {
-			throw new Error(`Invalid system prompt template: ${String(error)}`, { cause: error });
+		return wholeDropped(marker) ? { text: "", marks: [] } : rendered;
+	};
+	const projectDocument = (marker: SourceMarker, data: ReturnType<typeof templateData>) => {
+		const document = prompt.doc(
+			projectPromptTemplate,
+			{
+				...data,
+				activeRepoContext: marker.wrap(
+					{ id: "repo-context", kind: "repo-context", label: "Active repository" },
+					activeRepoContextPrompt,
+				),
+			},
+			{ sections: sectionOptions(marker, projectTemplate) },
+		);
+		if (data.appendPrompt) document.block("append").append(data.appendPrompt);
+		return document;
+	};
+	// A discovered template that does not render falls back to the bundled prompt.
+	const withTemplateFallback = <T>(render: () => T): T => {
+		try {
+			return render();
+		} catch (error) {
+			if (resolvedSystemPromptTemplate === undefined) throw error;
+			if (options.systemPromptTemplate !== undefined) {
+				throw new Error(`Invalid system prompt template: ${String(error)}`, { cause: error });
+			}
+			logger.warn("Ignoring invalid system prompt template file; using the bundled prompt", {
+				path: templateFile,
+				error: String(error),
+			});
+			resolvedSystemPromptTemplate = undefined;
+			templatePath = undefined;
+			selectedTemplate = systemPromptTemplate;
+			return render();
 		}
-		logger.warn("Ignoring invalid system prompt template file; using the bundled prompt", {
-			path: templateFile,
-			error: String(error),
-		});
-		resolvedSystemPromptTemplate = undefined;
-		templatePath = undefined;
-		selectedTemplate = systemPromptTemplate;
-		rendered = prompt.renderTracked(systemPromptTemplate, data, sourceItems);
-	}
-	const systemPrompt = [rendered.text];
-	const sources = trackedSources(rendered, 0, sourceIdentities);
-	const preludeBlocks: Array<{ block: number; name: string }> = [];
-	for (const prelude of evalPreludes) {
+	};
+	const preludeGuidance = evalPreludes.flatMap(prelude => {
 		const guidance = prelude.guidance?.trim();
-		if (!guidance) continue;
-		preludeBlocks.push({ block: systemPrompt.length, name: prelude.name });
+		return guidance ? [{ name: prelude.name, guidance }] : [];
+	});
+
+	// A filter is resolved against the sections an unfiltered build renders.
+	let dropped: (id: string) => boolean = () => false;
+	let excluded: PromptSectionRef[] = [];
+	if (filtered) {
+		const unfiltered = SourceMarker.tracking({ gateSettings });
+		const unfilteredData = templateData(unfiltered);
+		const tree = [
+			...markedSections(
+				withTemplateFallback(() => renderMainDetailed(unfiltered, unfilteredData)),
+				unfiltered,
+				mainTemplate(),
+			),
+			...preludeGuidance.map(
+				({ name }): PromptSectionRef => ({
+					id: `eval-prelude:${name}`,
+					parent: null,
+					title: name,
+					kind: "eval-prelude",
+					origin: null,
+				}),
+			),
+			...markedSections(projectDocument(unfiltered, unfilteredData).renderWith({}), unfiltered, projectTemplate),
+		];
+		dropped = promptFilterDrops(filter, tree);
+		excluded = droppedRoots(tree, dropped);
+	}
+
+	const plain = SourceMarker.plain(filtered ? { dropped, gateSettings } : { gateSettings });
+	const data = templateData(plain);
+	// A user-authored template renders missing values as nothing; bundled ones are strict.
+	const rendered: prompt.TrackedRender = withTemplateFallback(() => {
+		const tracked = prompt.renderTracked(selectedTemplate, data, sourceItems, {
+			lenient: lenient(),
+			name: templateFile,
+			sections: sectionOptions(plain, mainTemplate()),
+		});
+		return wholeDropped(plain) ? { text: "", ranges: tracked.ranges.map(() => []) } : tracked;
+	});
+	const systemPrompt: string[] = [];
+	const sources: SystemPromptSource[] = [];
+	// An unfiltered prompt always has its template block; a filter may remove all of it.
+	const mainBlock = rendered.text.trim() || !filtered ? systemPrompt.push(rendered.text) - 1 : undefined;
+	if (mainBlock !== undefined) sources.push(...trackedSources(rendered, mainBlock, sourceIdentities));
+	const preludeBlocks: Array<{ block: number; name: string }> = [];
+	for (const { name, guidance } of preludeGuidance) {
+		if (dropped(`eval-prelude:${name}`)) continue;
+		preludeBlocks.push({ block: systemPrompt.length, name });
 		systemPrompt.push(guidance);
 	}
 	// Working-directory content (context files with their paths, workspace
@@ -1423,43 +1535,50 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	// `<project-context>` block after every static block, so sessions in
 	// different directories share the static prefix and the Anthropic head
 	// cache breakpoint lands right before this block.
-	const project = prompt.doc(projectPromptTemplate, { ...data, activeRepoContext: activeRepoContextPrompt });
-	if (appendPrompt) project.block("append").append(appendPrompt);
-	const projectPrompt = trimTracked(prompt.renderDocumentTracked(project, sourceItems));
+	const projectPrompt = trimTracked(prompt.renderDocumentTracked(projectDocument(plain, data), sourceItems));
+	let projectBlock: number | undefined;
 	if (projectPrompt.text) {
-		sources.push(...trackedSources(projectPrompt, systemPrompt.length, sourceIdentities));
+		projectBlock = systemPrompt.length;
+		sources.push(...trackedSources(projectPrompt, projectBlock, sourceIdentities));
 		systemPrompt.push(projectPrompt.text);
 	}
 
 	let manifest: SystemPromptManifest | undefined;
 	try {
-		const tracker = SourceMarker.tracking();
+		const tracker = SourceMarker.tracking(filtered ? { dropped, gateSettings } : { gateSettings });
 		const marked = templateData(tracker);
-		const located: LocateResult = { sources: [], unlocated: [] };
-		const markedMain = prompt.render(selectedTemplate as typeof systemPromptTemplate, marked, {
-			lenient: !resolvedCustomPrompt && resolvedSystemPromptTemplate !== undefined,
-		});
-		locateSources(0, markedMain, rendered.text, tracker.entries, located);
-		for (const { block, name } of preludeBlocks) {
-			located.sources.push({
-				id: `eval-prelude:${name}`,
-				kind: "eval-prelude",
-				label: name,
-				block,
-				start: 0,
-				end: systemPrompt[block].length,
-			});
+		const located: LocateResult = { sources: [], unlocated: [], sections: [] };
+		if (mainBlock !== undefined) {
+			locateSources(
+				mainBlock,
+				renderMainDetailed(tracker, marked),
+				systemPrompt[mainBlock]!,
+				tracker,
+				located,
+				mainTemplate(),
+			);
 		}
-		if (projectPrompt.text) {
-			const markedProject = prompt.doc(projectPromptTemplate, {
-				...marked,
-				activeRepoContext: tracker.wrap(
-					{ id: "repo-context", kind: "repo-context", label: "Active repository" },
-					activeRepoContextPrompt,
-				),
+		for (const { block, name } of preludeBlocks) {
+			const info = { id: `eval-prelude:${name}`, kind: "eval-prelude" as const, label: name };
+			const section = wholeBlockSection(block, systemPrompt[block]!, {
+				id: info.id,
+				title: name,
+				kind: info.kind,
+				source: info,
 			});
-			if (marked.appendPrompt) markedProject.block("append").append(marked.appendPrompt);
-			locateSources(systemPrompt.length - 1, markedProject.render(), projectPrompt.text, tracker.entries, located);
+			if (!section) continue;
+			located.sources.push({ ...info, block, start: section.start, end: section.end });
+			located.sections.push(section);
+		}
+		if (projectBlock !== undefined) {
+			locateSources(
+				projectBlock,
+				projectDocument(tracker, marked).renderWith({}),
+				projectPrompt.text,
+				tracker,
+				located,
+				projectTemplate,
+			);
 		}
 		const gateValues: Array<[keyof BuildSystemPromptOptions, string | number | boolean | undefined]> = [
 			["personality", personality],
@@ -1497,6 +1616,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			),
 			sources: located.sources,
 			unlocated: located.unlocated,
+			sections: located.sections,
+			filter,
+			excluded,
 		};
 	} catch (error) {
 		// The manifest only describes the prompt; never fail a build over it.

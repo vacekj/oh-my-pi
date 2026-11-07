@@ -16,8 +16,12 @@ export {
 	type Filter,
 	type Fragment,
 	type PromptTemplate,
+	type Rendered,
+	type RenderedSection,
 	type RenderOptions,
 	registerFilter as filter,
+	type SectionCondition,
+	type SectionOptions,
 	TemplateError,
 } from "./template";
 
@@ -420,6 +424,14 @@ type RenderArgs<T extends string> =
 
 export function render<T extends string>(template: T, ...[context, options]: RenderArgs<NoInfer<T>>): string {
 	return compiled(template, options?.name).render(context, options).text;
+}
+
+/**
+ * Render `template` and report what the render produced besides text: tracked marks and, with
+ * {@link RenderOptions.sections}, the `{% section %}` blocks it reached.
+ */
+export function renderDetailed(template: string, context: TemplateContext = {}, options?: RenderOptions): Rendered {
+	return compiled(template, options?.name).render(context, options);
 }
 
 /** Prepare a fragment whose authored headings and source ranges are retained when it is placed. */

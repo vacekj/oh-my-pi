@@ -208,3 +208,74 @@ describe("layout", () => {
 		expect(render("a   {%- if x -%}   b   {%- endif -%}   c", { x: true })).toBe("abc");
 	});
 });
+
+describe("sections", () => {
+	const source = [
+		"intro",
+		'{% if on %}',
+		'{% section "a", "Section A" %}',
+		"alpha",
+		'{% if "x" in tools %}',
+		'{% section "a/b", "B" %}',
+		"beta",
+		"{% endsection %}",
+		"{% endif %}",
+		"{% endsection %}",
+		"{% endif %}",
+		"between",
+		'{% section "c" %}',
+		"gamma",
+		"{% endsection %}",
+		"outro",
+	].join("\n");
+	const params = { on: true, tools: ["x"] };
+
+	it("renders the same text with or without hooks", () => {
+		const plain = compile(source).render(params).text;
+		expect(plain).toBe("intro\nalpha\nbeta\nbetween\ngamma\noutro");
+		expect(compile(source).render(params, { sections: {} }).text).toBe(plain);
+	});
+
+	it("reports each section with its lines, parent, conditions and range", () => {
+		const { text, sections } = compile(source).render(params, { sections: { text: "text" } });
+		const by = new Map(sections!.map(section => [section.name, section]));
+		expect([...by.keys()]).toEqual(["text", "a", "a/b", "text/2", "c", "text/3"]);
+		const a = by.get("a")!;
+		expect(a).toMatchObject({ title: "Section A", startLine: 3, endLine: 10, parent: -1, text: false });
+		expect(a.conditions).toEqual([{ text: "on", negated: false, value: true, roots: ["on"] }]);
+		expect(text.slice(a.start, a.end)).toBe("alpha\nbeta");
+		const b = by.get("a/b")!;
+		expect(sections![b.parent].name).toBe("a");
+		expect(b.conditions.map(condition => condition.text)).toEqual(['"x" in tools']);
+		expect(text.slice(b.start, b.end)).toBe("beta");
+		expect(text.slice(by.get("text/2")!.start, by.get("text/2")!.end)).toBe("between");
+		expect(by.get("c")!.title).toBe("c");
+	});
+
+	it("reports the failed tests of the branch taken", () => {
+		const { sections } = compile('{% if a %}x{% elif b %}\n{% section "s" %}\ny\n{% endsection %}\n{% endif %}').render(
+			{ a: false, b: 1 },
+			{ sections: {} },
+		);
+		expect(sections![0].conditions).toEqual([
+			{ text: "a", negated: true, value: false, roots: ["a"] },
+			{ text: "b", negated: false, value: 1, roots: ["b"] },
+		]);
+	});
+
+	it("leaves out and replaces sections and text stretches", () => {
+		const hidden = new Set(["a/b", "text/3"]);
+		const { text, sections } = compile(source).render(params, {
+			sections: {
+				text: "text",
+				include: name => !hidden.has(name),
+				replace: name => (name === "c" ? "GAMMA\nDELTA" : name === "text" ? "INTRO" : undefined),
+			},
+		});
+		expect(text).toBe("INTRO\n\nalpha\nbetween\nGAMMA\nDELTA");
+		const c = sections!.find(section => section.name === "c")!;
+		expect(c.replaced).toBe(true);
+		expect(text.slice(c.start, c.end)).toBe("GAMMA\nDELTA");
+		expect(sections!.find(section => section.name === "a/b")!.included).toBe(false);
+	});
+});
