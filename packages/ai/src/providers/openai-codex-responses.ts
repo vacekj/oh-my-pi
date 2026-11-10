@@ -1947,6 +1947,7 @@ async function openCodexSseTransport(
 				options?.onResponse
 					? response => notifyProviderResponse(options, response, model, response.headers.get("x-request-id"))
 					: undefined,
+				options?.providerRetryWait,
 			),
 		);
 	};
@@ -4121,6 +4122,7 @@ async function openCodexSseEventStream(
 	onSseEvent?: OpenAICodexResponsesOptions["onSseEvent"],
 	fetchOverride?: FetchImpl,
 	onResponse?: (response: Response) => Promise<void>,
+	providerRetryWait?: OpenAICodexResponsesOptions["providerRetryWait"],
 ): Promise<AsyncGenerator<Record<string, unknown>>> {
 	const headers = createCodexHeaders(
 		requestHeaders,
@@ -4188,6 +4190,7 @@ async function openCodexSseEventStream(
 			defaultDelayMs: attempt => CODEX_RETRY_DELAY_MS * (attempt + 1),
 			maxDelayMs: CODEX_RATE_LIMIT_BUDGET_MS,
 			fetch: fetchAttempt,
+			wait: providerRetryWait,
 			timeout: false,
 		});
 	} catch (error) {
