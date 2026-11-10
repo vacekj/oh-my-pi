@@ -212,7 +212,7 @@ describe("layout", () => {
 describe("sections", () => {
 	const source = [
 		"intro",
-		'{% if on %}',
+		"{% if on %}",
 		'{% section "a", "Section A" %}',
 		"alpha",
 		'{% if "x" in tools %}',
@@ -236,6 +236,17 @@ describe("sections", () => {
 		expect(compile(source).render(params, { sections: {} }).text).toBe(plain);
 	});
 
+	it("places a replaced section after a blank line inside its range", () => {
+		const template = ["head", "", '{% section "r" %}', "body", "{% endsection %}", "tail"].join("\n");
+		const { text, sections } = compile(template).render(
+			{},
+			{ sections: { replace: name => (name === "r" ? "NEW" : undefined) } },
+		);
+		const r = sections!.find(section => section.name === "r")!;
+		expect(r.replaced).toBe(true);
+		expect(text.slice(r.start, r.end)).toBe("NEW");
+	});
+
 	it("reports each section with its lines, parent, conditions and range", () => {
 		const { text, sections } = compile(source).render(params, { sections: { text: "text" } });
 		const by = new Map(sections!.map(section => [section.name, section]));
@@ -253,10 +264,9 @@ describe("sections", () => {
 	});
 
 	it("reports the failed tests of the branch taken", () => {
-		const { sections } = compile('{% if a %}x{% elif b %}\n{% section "s" %}\ny\n{% endsection %}\n{% endif %}').render(
-			{ a: false, b: 1 },
-			{ sections: {} },
-		);
+		const { sections } = compile(
+			'{% if a %}x{% elif b %}\n{% section "s" %}\ny\n{% endsection %}\n{% endif %}',
+		).render({ a: false, b: 1 }, { sections: {} });
 		expect(sections![0].conditions).toEqual([
 			{ text: "a", negated: true, value: false, roots: ["a"] },
 			{ text: "b", negated: false, value: 1, roots: ["b"] },

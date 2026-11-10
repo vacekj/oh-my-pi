@@ -90,6 +90,12 @@ export interface PromptSectionOrigin {
 	endLine: number;
 }
 
+/** Why a section's emitted text is not the declaration's: a session text replacement. */
+export interface PromptSectionReplacement {
+	kind: "session";
+	setting: "promptOverrides";
+}
+
 /** A template section or an input, located in `systemPrompt[block].slice(start, end)`. Children lie inside their parent. */
 export interface PromptSection {
 	/** Stable across rebuilds: `template:<path>`, `tools`, an input's source id, `session-section:<n>`, `memory-recall`. */
@@ -105,9 +111,14 @@ export interface PromptSection {
 	source?: SystemPromptSourceInfo;
 	/** The template conditionals directly around the section that held for it to render. */
 	gates: SystemPromptGate[];
+	/** The emitted text is a session replacement (`promptOverrides`), not the declared text. */
+	replacement?: PromptSectionReplacement;
 }
 
-export type PromptSectionRef = Pick<PromptSection, "id" | "parent" | "title" | "kind" | "origin" | "source">;
+export type PromptSectionRef = Pick<
+	PromptSection,
+	"id" | "parent" | "title" | "kind" | "origin" | "source" | "replacement"
+>;
 
 export interface SystemPromptManifest {
 	/** The template block 0 was rendered from. Text no source covers is that template's own. */
@@ -128,6 +139,8 @@ export interface SystemPromptManifest {
 	filter: PromptFilter;
 	/** Sections the filter removed (roots only). */
 	excluded: PromptSectionRef[];
+	/** Session text replacements this build applied (section id -> replacement text); absent when none. */
+	overrides?: Record<string, string>;
 }
 
 /** A generated block of the appended prompt (memory, MCP routes, …) and where it came from. */
@@ -161,9 +174,10 @@ function trimmedExtent(text: string): { start: number; end: number } | null {
 export function wholeBlockSection(
 	block: number,
 	text: string,
-	section: Pick<PromptSection, "id" | "title" | "kind" | "source">,
+	section: Pick<PromptSection, "id" | "title" | "kind" | "source" | "replacement">,
 ): PromptSection | null {
-	const extent = trimmedExtent(text);
+	// A deliberately empty replacement still reports the section, at the block's start.
+	const extent = trimmedExtent(text) ?? (section.replacement ? { start: 0, end: 0 } : null);
 	return (
 		extent && {
 			id: section.id,
@@ -174,6 +188,7 @@ export function wholeBlockSection(
 			...extent,
 			origin: null,
 			...(section.source ? { source: section.source } : {}),
+			...(section.replacement ? { replacement: section.replacement } : {}),
 			gates: [],
 		}
 	);
@@ -246,6 +261,12 @@ const INDEX_LIMIT = 0xf8ff - INDEX_BASE;
 export interface SourceMarkerOptions {
 	/** Ids the filter removes: their sections render nothing and their input values are blank. */
 	dropped?: (id: string) => boolean;
+	/**
+	 * Session text replacements by section, input, or template-text id. A
+	 * section's replacement is its whole body, so its children do not render.
+	 * The filter wins: a removed section is never resurrected by an override.
+	 */
+	overrides?: Readonly<Record<string, string>>;
 	/** Setting id by template data name, for the gates of sections. */
 	gateSettings?: Readonly<Record<string, string>>;
 }
@@ -294,6 +315,23 @@ export class SourceMarker {
 		return this.#options.dropped?.(id) ?? false;
 	}
 
+	/** Whether session text replacements apply: section hooks are needed even for the plain render. */
+	get overriding(): boolean {
+		const overrides = this.#options.overrides;
+		return overrides !== undefined && Object.keys(overrides).length > 0;
+	}
+
+	/** The session replacement text for `id`, when there is one. */
+	override(id: string): string | undefined {
+		const overrides = this.#options.overrides;
+		return overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined;
+	}
+
+	/** The replacement metadata for `id`, when the session overrides its text. */
+	replacement(id: string): PromptSectionReplacement | undefined {
+		return this.override(id) !== undefined ? { kind: "session", setting: "promptOverrides" } : undefined;
+	}
+
 	/**
 	 * Open and close markers for a value spanning several template fields (a
 	 * skill's name through its description). Empty when not tracking, or when the
@@ -315,6 +353,11 @@ export class SourceMarker {
 	wrap(info: SystemPromptSourceInfo, text: string | undefined): string | undefined;
 	wrap(info: SystemPromptSourceInfo, text: string | undefined): string | undefined {
 		if (this.dropped(info.id)) return "";
+		const override = this.override(info.id);
+		if (override !== undefined) {
+			const [open, close] = this.around(info);
+			return open + override + close;
+		}
 		if (!text?.trim()) return text;
 		const [open, close] = this.around(info);
 		return open + text + close;
@@ -347,11 +390,17 @@ export function declaresSections(source: string): boolean {
 
 /**
  * Section hooks for one render of `template`, or undefined when none are
- * needed (no filter, not tracking, or a template without sections).
+ * needed (no filter, no overrides, not tracking, or a template without sections).
  */
 export function sectionOptions(marker: SourceMarker, template: LocatedTemplate): prompt.SectionOptions | undefined {
-	if (!declaresSections(template.source) || (!marker.tracking && !marker.filtering)) return undefined;
-	return { text: template.text, include: name => !marker.dropped(sectionId(name)) };
+	if (!declaresSections(template.source) || (!marker.tracking && !marker.filtering && !marker.overriding)) {
+		return undefined;
+	}
+	return {
+		text: template.text,
+		include: name => !marker.dropped(sectionId(name)),
+		...(marker.overriding ? { replace: (name: string) => marker.override(sectionId(name)) } : {}),
+	};
 }
 
 /** Text of a gate's value: a scalar as it is, `true` for anything the conditional merely found present. */
@@ -432,14 +481,18 @@ function placeSections(
 	reported.forEach((section, order) => {
 		if (!section.included) return;
 		const extent = trimmed(at(section.start), at(section.end));
+		// A deliberately empty replacement has no text but still reports the section.
 		if (extent.start >= extent.end && !section.replaced) return;
+		const id = sectionId(section.name);
+		const replacement = section.replaced ? marker.replacement(id) : undefined;
 		placed.push({
 			ref: {
-				id: sectionId(section.name),
+				id,
 				parent: null,
 				title: section.text ? "Template text" : section.title,
 				kind: "template",
 				origin: origin(section.startLine, section.endLine),
+				...(replacement ? { replacement } : {}),
 			},
 			gates: section.text ? [] : gatesOf(section.conditions, marker.gateSettings),
 			...extent,
@@ -449,7 +502,8 @@ function placeSections(
 	});
 	if (template.whole && !reported.some(section => !section.text)) {
 		const extent = trimmed(0, final.length);
-		if (extent.start < extent.end) {
+		const replacement = marker.replacement(template.whole.id);
+		if (extent.start < extent.end || replacement) {
 			placed.push({
 				ref: {
 					id: template.whole.id,
@@ -457,6 +511,7 @@ function placeSections(
 					title: template.whole.title,
 					kind: "template",
 					origin: origin(1, template.source.replace(/\n$/, "").split("\n").length),
+					...(replacement ? { replacement } : {}),
 				},
 				gates: [],
 				...extent,
@@ -480,9 +535,18 @@ function placeSections(
 			opened.delete(index);
 			if (open && info) {
 				const extent = trimmed(at(open.start), at(i));
-				if (extent.start < extent.end) {
+				const replacement = marker.replacement(info.id);
+				if (extent.start < extent.end || replacement) {
 					placed.push({
-						ref: { id: info.id, parent: null, title: info.label, kind: info.kind, origin: null, source: info },
+						ref: {
+							id: info.id,
+							parent: null,
+							title: info.label,
+							kind: info.kind,
+							origin: null,
+							source: info,
+							...(replacement ? { replacement } : {}),
+						},
 						gates: [],
 						...extent,
 						rank: 2,

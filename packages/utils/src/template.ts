@@ -835,6 +835,14 @@ class Writer {
 		}
 	}
 
+	/** Emit a pending blank line now, so a mark taken next starts at the text that follows. */
+	flushBlank(): void {
+		if (this.muted || !this.#pendingBlank || !this.atLineStart || !this.lines.length) return;
+		this.#emptyHeading = undefined;
+		this.#separate();
+		this.#pendingBlank = false;
+	}
+
 	/** A default anchor body may end inline; its contributions are separate blocks. */
 	endBlock(): void {
 		if (this.muted) return;
@@ -1361,6 +1369,8 @@ function renderSection(node: Node & { t: "section" }, scope: Scope, writer: Writ
 		replaced: replacement !== undefined,
 	};
 	const index = sections.records.push(record) - 1;
+	// A replacement lands on the current line: emit a pending blank first so the mark covers the text.
+	if (replacement) writer.flushBlank();
 	const mark: LineMark = { item: record, start: writer.lines.length, end: writer.lines.length };
 	sections.marks.push(mark);
 	if (replacement !== undefined) writer.block(replacement, "");

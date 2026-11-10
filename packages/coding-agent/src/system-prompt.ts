@@ -596,6 +596,13 @@ export interface BuildSystemPromptOptions {
 	 * filter removes are dropped from the template data. Default: keep everything.
 	 */
 	promptFilter?: PromptFilter;
+	/**
+	 * Session text replacements by section id, applied to template sections and
+	 * input sections alike. An empty string is a deliberate empty replacement. A
+	 * filter still decides inclusion, so an override never resurrects a removed
+	 * section.
+	 */
+	promptOverrides?: Readonly<Record<string, string>>;
 	/** Inline full tool descriptors in the system prompt. Default: false */
 	inlineToolDescriptors?: boolean;
 	/**
@@ -1286,27 +1293,30 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 							file.content,
 						),
 					}))
-				: keep(promptContextFiles, file => `context-file:${file.path}`),
+				: keep(promptContextFiles, file => `context-file:${file.path}`).map(file => {
+						const override = mark.override(`context-file:${file.path}`);
+						return override === undefined ? file : { ...file, content: override };
+					}),
 			agentsMdSearch: {
 				files: keep(agentsMdFiles, file => `nested-context:${file}`).map(file =>
 					mark.wrap({ id: `nested-context:${file}`, kind: "nested-context", label: file, path: file }, file),
 				),
 			},
 			workspaceTree:
-				tracking || mark.filtering
-				? {
-						...workspaceTree,
-						rendered: mark.wrap(
-							{
-								id: "workspace-tree",
-								kind: "workspace-tree",
-								label: "Workspace tree",
-								setting: optionSettings.includeWorkspaceTree,
-							},
-							workspaceTree.rendered,
-						),
-					}
-				: workspaceTree,
+				tracking || mark.filtering || mark.overriding
+					? {
+							...workspaceTree,
+							rendered: mark.wrap(
+								{
+									id: "workspace-tree",
+									kind: "workspace-tree",
+									label: "Workspace tree",
+									setting: optionSettings.includeWorkspaceTree,
+								},
+								workspaceTree.rendered,
+							),
+						}
+					: workspaceTree,
 			hasSkillUriAccess,
 			internalUrls: keep(internalUrls, entry => `internal-url:${entry.scheme}`).map(entry =>
 				mark.wrap(
@@ -1413,6 +1423,13 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	};
 	const filter = options.promptFilter ?? NO_PROMPT_FILTER;
 	const filtered = filter.mode === "only" || filter.ids.length > 0;
+	const overrides =
+		options.promptOverrides && Object.keys(options.promptOverrides).length > 0
+			? { ...options.promptOverrides }
+			: undefined;
+	const overrideOf = (id: string): string | undefined =>
+		overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined;
+	const sessionReplacement = { kind: "session", setting: "promptOverrides" } as const;
 	const gateSettings: Record<string, string> = { ...optionSettings };
 	if (optionSettings.intentField) gateSettings.intentTracing = optionSettings.intentField;
 	const lenient = () => !resolvedCustomPrompt && resolvedSystemPromptTemplate !== undefined;
@@ -1431,16 +1448,21 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		source: projectPromptTemplate,
 		text: "project/text",
 	};
-	// A template without sections is one section as a whole: the filter removes all of it or none.
+	// A template without sections is one section as a whole: the filter removes all of it or none,
+	// and a session override replaces all of it.
 	const wholeDropped = (marker: SourceMarker) =>
 		!declaresSections(selectedTemplate) && marker.dropped("template:root");
+	const wholeOverride = (marker: SourceMarker) =>
+		declaresSections(selectedTemplate) ? undefined : marker.override("template:root");
 	const renderMainDetailed = (marker: SourceMarker, data: ReturnType<typeof templateData>): prompt.Rendered => {
 		const rendered = prompt.renderDetailed(selectedTemplate, data, {
 			lenient: lenient(),
 			name: templateFile,
 			sections: sectionOptions(marker, mainTemplate()),
 		});
-		return wholeDropped(marker) ? { text: "", marks: [] } : rendered;
+		if (wholeDropped(marker)) return { text: "", marks: [] };
+		const override = wholeOverride(marker);
+		return override !== undefined ? { text: override, marks: [] } : rendered;
 	};
 	const projectDocument = (marker: SourceMarker, data: ReturnType<typeof templateData>) => {
 		const document = prompt.doc(
@@ -1480,8 +1502,11 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		const guidance = prelude.guidance?.trim();
 		return guidance ? [{ name: prelude.name, guidance }] : [];
 	});
+	const preludeText = ({ name, guidance }: { name: string; guidance: string }): string =>
+		overrideOf(`eval-prelude:${name}`) ?? guidance;
 
-	// A filter is resolved against the sections an unfiltered build renders.
+	// A filter is resolved against the sections an unfiltered build renders, with
+	// declarations intact: a replacement must not change what the filter decides.
 	let dropped: (id: string) => boolean = () => false;
 	let excluded: PromptSectionRef[] = [];
 	if (filtered) {
@@ -1493,22 +1518,23 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 				unfiltered,
 				mainTemplate(),
 			),
-			...preludeGuidance.map(
-				({ name }): PromptSectionRef => ({
-					id: `eval-prelude:${name}`,
-					parent: null,
-					title: name,
-					kind: "eval-prelude",
-					origin: null,
-				}),
-			),
+			...preludeGuidance.map(({ name }): PromptSectionRef => ({
+				id: `eval-prelude:${name}`,
+				parent: null,
+				title: name,
+				kind: "eval-prelude",
+				origin: null,
+			})),
 			...markedSections(projectDocument(unfiltered, unfilteredData).renderWith({}), unfiltered, projectTemplate),
 		];
 		dropped = promptFilterDrops(filter, tree);
-		excluded = droppedRoots(tree, dropped);
+		excluded = droppedRoots(tree, dropped).map(ref =>
+			overrideOf(ref.id) !== undefined ? { ...ref, replacement: sessionReplacement } : ref,
+		);
 	}
 
-	const plain = SourceMarker.plain(filtered ? { dropped, gateSettings } : { gateSettings });
+	const markerOptions = { ...(filtered ? { dropped } : {}), gateSettings, ...(overrides ? { overrides } : {}) };
+	const plain = SourceMarker.plain(markerOptions);
 	const data = templateData(plain);
 	// A user-authored template renders missing values as nothing; bundled ones are strict.
 	const rendered: prompt.TrackedRender = withTemplateFallback(() => {
@@ -1517,18 +1543,24 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			name: templateFile,
 			sections: sectionOptions(plain, mainTemplate()),
 		});
-		return wholeDropped(plain) ? { text: "", ranges: tracked.ranges.map(() => []) } : tracked;
+		if (wholeDropped(plain)) return { text: "", ranges: tracked.ranges.map(() => []) };
+		const override = wholeOverride(plain);
+		return override !== undefined ? { text: override, ranges: tracked.ranges.map(() => []) } : tracked;
 	});
 	const systemPrompt: string[] = [];
 	const sources: SystemPromptSource[] = [];
-	// An unfiltered prompt always has its template block; a filter may remove all of it.
-	const mainBlock = rendered.text.trim() || !filtered ? systemPrompt.push(rendered.text) - 1 : undefined;
+	// An unfiltered prompt always has its template block; a filter may remove all of
+	// it. A kept root replaced with empty text keeps its block so the section stays reported.
+	const keptEmptyRoot = overrideOf("template:root") !== undefined && !dropped("template:root");
+	const mainBlock =
+		rendered.text.trim() || !filtered || keptEmptyRoot ? systemPrompt.push(rendered.text) - 1 : undefined;
 	if (mainBlock !== undefined) sources.push(...trackedSources(rendered, mainBlock, sourceIdentities));
 	const preludeBlocks: Array<{ block: number; name: string }> = [];
-	for (const { name, guidance } of preludeGuidance) {
+	for (const prelude of preludeGuidance) {
+		const { name } = prelude;
 		if (dropped(`eval-prelude:${name}`)) continue;
 		preludeBlocks.push({ block: systemPrompt.length, name });
-		systemPrompt.push(guidance);
+		systemPrompt.push(preludeText(prelude));
 	}
 	// Working-directory content (context files with their paths, workspace
 	// tree/roots, active repo) and session append text form one trailing
@@ -1545,7 +1577,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 
 	let manifest: SystemPromptManifest | undefined;
 	try {
-		const tracker = SourceMarker.tracking(filtered ? { dropped, gateSettings } : { gateSettings });
+		const tracker = SourceMarker.tracking(markerOptions);
 		const marked = templateData(tracker);
 		const located: LocateResult = { sources: [], unlocated: [], sections: [] };
 		if (mainBlock !== undefined) {
@@ -1565,6 +1597,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 				title: name,
 				kind: info.kind,
 				source: info,
+				...(overrideOf(info.id) !== undefined ? { replacement: sessionReplacement } : {}),
 			});
 			if (!section) continue;
 			located.sources.push({ ...info, block, start: section.start, end: section.end });
@@ -1619,6 +1652,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 			sections: located.sections,
 			filter,
 			excluded,
+			...(overrides ? { overrides } : {}),
 		};
 	} catch (error) {
 		// The manifest only describes the prompt; never fail a build over it.
