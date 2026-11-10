@@ -504,6 +504,9 @@
 ### Fixed
 
 - Claude Fable launch resets now report the Fable weekly limit they clear instead of an unknown window ([#18661](https://github.com/can1357/oh-my-pi/pull/18661) by [@TheAifam5](https://github.com/TheAifam5))
+### Added
+
+- Providers can be given a spend budget (`setProviderSpendBudgets`); every request to them is admitted against a cross-process ledger in `spend.db` and refused with `SpendBudgetExceededError` when its worst-case cost does not fit
 
 ## [18.18.4] - 2026-11-09
 

@@ -48,6 +48,7 @@ export interface ProviderValidationConfig {
 	disableStrictTools?: boolean;
 	guardrailIdentifier?: string;
 	requestMetadata?: Record<string, string>;
+	budget?: unknown;
 	modelOverrides?: Record<string, { api?: Api; kind?: ModelKind }>;
 	models: ProviderValidationModel[];
 }
@@ -204,12 +205,13 @@ export function validateProviderConfiguration(
 				!config.disableStrictTools &&
 				!config.guardrailIdentifier &&
 				!config.requestMetadata &&
+				!config.budget &&
 				!config.remoteCompaction &&
 				!hasModelOverrides &&
 				!config.discovery
 			) {
 				throw new Error(
-					`Provider ${providerName}: must specify "baseUrl", "headers", "apiKey", "auth: none", "compat", "disableStrictTools", "guardrailIdentifier", "requestMetadata", "remoteCompaction", "modelOverrides", "discovery", or "models"`,
+					`Provider ${providerName}: must specify "baseUrl", "headers", "apiKey", "auth: none", "compat", "disableStrictTools", "guardrailIdentifier", "requestMetadata", "budget", "remoteCompaction", "modelOverrides", "discovery", or "models"`,
 				);
 			}
 		}
@@ -363,6 +365,7 @@ export const ModelsConfigFile = new ConfigFile<ModelsConfig>("models", {
 					disableStrictTools: providerConfig.disableStrictTools,
 					guardrailIdentifier: providerConfig.guardrailIdentifier,
 					requestMetadata: providerConfig.requestMetadata,
+					budget: providerConfig.budget,
 					modelOverrides: providerConfig.modelOverrides,
 					models: (providerConfig.models ?? []) as ProviderValidationModel[],
 				},
