@@ -48,6 +48,47 @@ describe("native addon embedding", () => {
 		expect(await embed()).toEqual(first);
 	});
 
+	it("reuses a cached native addon without recompressing it", async () => {
+		const nativeDir = await nativeDirWith({
+			"pi_natives.win32-arm64.node": "binaryPI_NATIVES_VERSION_STAMP:18.1.1\0",
+		});
+		const options = {
+			platform: "win32",
+			arch: "arm64",
+			nativeDir,
+			version: "18.1.1",
+			cacheDir: tempDir("pi-natives-embed-cache-"),
+		};
+		const first = await embeddedAddonFiles(options);
+		const compress = vi.spyOn(Bun, "zstdCompress").mockRejectedValue(new Error("must reuse the cached frame"));
+		try {
+			expect(await embeddedAddonFiles(options)).toEqual(first);
+			expect(compress).not.toHaveBeenCalled();
+		} finally {
+			compress.mockRestore();
+		}
+	});
+
+	it("rebuilds cached native frames when addon contents change or the cache is corrupt", async () => {
+		const nativeDir = await nativeDirWith({
+			"pi_natives.win32-arm64.node": "originalPI_NATIVES_VERSION_STAMP:18.1.1\0",
+		});
+		const cacheDir = tempDir("pi-natives-embed-cache-");
+		const options = { platform: "win32", arch: "arm64", nativeDir, version: "18.1.1", cacheDir };
+		const file = path.join(nativeDir, "pi_natives.win32-arm64.node");
+		const changed = "changedPI_NATIVES_VERSION_STAMP:18.1.1\0";
+		await embeddedAddonFiles(options);
+		await Bun.write(file, changed);
+		await fs.utimes(file, 1, 1);
+		const updated = await embeddedAddonFiles(options);
+		const framePath = `${await fs.realpath(file)}.zst`;
+		expect(Buffer.from(await Bun.zstdDecompress(updated[framePath] as Uint8Array)).toString()).toBe(changed);
+
+		for (const entry of await fs.readdir(cacheDir)) await Bun.write(path.join(cacheDir, entry), "corrupt");
+		const repaired = await embeddedAddonFiles(options);
+		expect(Buffer.from(await Bun.zstdDecompress(repaired[framePath] as Uint8Array)).toString()).toBe(changed);
+	});
+
 	it("emits a manifest whose zstd frames the loader extracts back to the addon", async () => {
 		// A pre-stamp addon whose legacy sentinel matches the version (the loader accepts it).
 		const addon = "binary__piNativesV18_1_1\0";
