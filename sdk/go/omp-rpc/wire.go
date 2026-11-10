@@ -3056,9 +3056,13 @@ func (v *UsageLimitState) decodeFrom(raw map[string]json.RawMessage) error {
 }
 
 type SessionState struct {
-	SessionID     string         `json:"sessionId"`
-	Model         *ModelInfo     `json:"model,omitempty"`
-	ThinkingLevel *ThinkingLevel `json:"thinkingLevel,omitempty"`
+	SessionID string     `json:"sessionId"`
+	Model     *ModelInfo `json:"model,omitempty"`
+	// Effective role selectors: session-local assignments over configuration.
+	ModelRoles map[string]string `json:"modelRoles,omitempty"`
+	// This session's local role assignments (empty when none).
+	ModelRoleOverrides map[string]string `json:"modelRoleOverrides,omitempty"`
+	ThinkingLevel      *ThinkingLevel    `json:"thinkingLevel,omitempty"`
 	// The user's thinking selector: `auto` while auto mode picks the effort, else `thinkingLevel`.
 	ConfiguredThinkingLevel *ConfiguredThinkingLevel `json:"configuredThinkingLevel,omitempty"`
 	// Selectors the active model accepts, as omp's thinking selector lists them: `off`, `auto`, then its efforts.
@@ -3109,6 +3113,8 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d := fieldDecoder{raw: raw, owner: "SessionState"}
 	d.required("sessionId", &out.SessionID)
 	d.optional("model", &out.Model)
+	d.optional("modelRoles", &out.ModelRoles)
+	d.optional("modelRoleOverrides", &out.ModelRoleOverrides)
 	d.optional("thinkingLevel", &out.ThinkingLevel)
 	d.optional("configuredThinkingLevel", &out.ConfiguredThinkingLevel)
 	d.optional("thinkingLevels", &out.ThinkingLevels)
@@ -8873,6 +8879,16 @@ type SetPromptOverridesCommand struct {
 // SetPromptOverrides sends "set_prompt_overrides": Replace the session's system prompt section text overrides, keyed by section id. The prompt is rebuilt, so the next `get_state` reflects them. An empty string is a deliberate empty replacement; an empty map restores the declared text.
 func (c Commands) SetPromptOverrides(ctx context.Context, p SetPromptOverridesCommand) error {
 	return c.call(ctx, "set_prompt_overrides", p, 0, nil)
+}
+
+// SetModelRolesCommand holds the parameters of "set_model_roles".
+type SetModelRolesCommand struct {
+	Roles map[string]string `json:"roles"`
+}
+
+// SetModelRoles sends "set_model_roles": Replace the session-local model role assignments (role -> selector, including an optional reasoning suffix). An empty map clears them. Nothing is written to shared configuration and other sessions are unaffected.
+func (c Commands) SetModelRoles(ctx context.Context, p SetModelRolesCommand) error {
+	return c.call(ctx, "set_model_roles", p, 0, nil)
 }
 
 // SetMcpOverridesCommand holds the parameters of "set_mcp_overrides".

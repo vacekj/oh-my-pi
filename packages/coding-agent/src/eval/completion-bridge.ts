@@ -363,12 +363,15 @@ function appendRetryFallbacks(
 	const primary = candidates[0]!;
 	const level = primaryLevel === AUTO_THINKING ? undefined : primaryLevel;
 	const inheritPrimary = shouldDisableReasoning(level) || toReasoningEffort(level) !== undefined;
+	// A caller may hold only the tool-session view, whose role accessor is
+	// optional; before the session exists it resolves roles from shared settings.
+	const roleSettings = session.modelRoleSettings ?? session.settings;
 
 	appendFallbackCandidates(
 		{
 			context: {
-				chains: getRetryFallbackChains(session.settings),
-				getModelRole: (name: string) => session.settings.getModelRole(name),
+				chains: getRetryFallbackChains(roleSettings),
+				getModelRole: (name: string) => roleSettings.getModelRole(name),
 				modelLookup: modelRegistry,
 			},
 			lookup,

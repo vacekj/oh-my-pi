@@ -1486,11 +1486,12 @@ async function resolveMemoryModel(options: {
 	const models = cfgOffline.get(session.settings)
 		? modelRegistry.getAll().filter(model => model.provider === provider)
 		: modelRegistry.getAll();
-	const requestedModel = session.settings.getModelRole(fallbackRole) || session.settings.getModelRole("default");
+	const settings = session.modelRoleSettings;
+	const requestedModel = settings.getModelRole(fallbackRole) || settings.getModelRole("default");
 	if (requestedModel) {
 		const resolved = resolveModelRoleValue(requestedModel, models, {
-			settings: session.settings,
-			matchPreferences: getModelMatchPreferences(session.settings),
+			settings,
+			matchPreferences: getModelMatchPreferences(settings),
 		});
 		if (resolved.model) return resolved.model;
 	}

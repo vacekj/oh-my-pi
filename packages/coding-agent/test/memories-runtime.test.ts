@@ -73,6 +73,7 @@ async function createFixture(overrides?: Record<string, unknown>) {
 			appendCustomEntry: () => "",
 		},
 		settings,
+		modelRoleSettings: settings,
 		model,
 		modelRegistry,
 		refreshBaseSystemPrompt: vi.fn(async () => settled.resolve()),

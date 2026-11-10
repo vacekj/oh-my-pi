@@ -73,9 +73,12 @@ export function createSkillDescriptionCompressor(
 		usageLedger?: Partial<ModelUsageLedger>;
 		purpose?: string;
 		oneshotKind?: string;
+		/** Session-local settings to read roles from; defaults to `settings`. */
+		getSettings?: () => Settings;
 	} = {},
 ): SkillDescriptionCompressor {
 	const select = (): Model<Api> | undefined => {
+		const current = options.getSettings?.() ?? settings;
 		let available: Model<Api>[];
 		if (cfgOffline.get(settings)) {
 			// Offline mode reads only the session provider's catalog.
@@ -90,8 +93,8 @@ export function createSkillDescriptionCompressor(
 			// raw aggregator id, and suffixes, aliases and fallbacks still need the
 			// ordinary resolver's full precedence rules.
 			const firstPattern = resolveConfiguredModelPatterns(
-				settings.getModelRole("smol")?.trim() || "@smol",
-				settings,
+				current.getModelRole("smol")?.trim() || "@smol",
+				current,
 			)[0];
 			const slash = firstPattern?.indexOf("/") ?? -1;
 			if (firstPattern && slash > 0) {
@@ -106,8 +109,8 @@ export function createSkillDescriptionCompressor(
 			available = registry.getAvailable();
 		}
 		return (
-			resolveRoleChain("smol", settings, available)[0]?.model ??
-			resolveRoleSelection(["tiny"], settings, available)?.model
+			resolveRoleChain("smol", current, available)[0]?.model ??
+			resolveRoleSelection(["tiny"], current, available)?.model
 		);
 	};
 	return {

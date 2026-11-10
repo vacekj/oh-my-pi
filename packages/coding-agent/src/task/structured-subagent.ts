@@ -576,7 +576,7 @@ export async function resolveEffectiveSubagentPolicy(
 		requestModel: request.model,
 		settingsOverride: agentModelOverrides[agentName],
 		agentModel: effectiveAgent.model,
-		settings: request.session.settings,
+		settings: request.session.modelRoleSettings ?? request.session.settings,
 		activeModelPattern: parentActiveModelPattern,
 		fallbackModelPattern: request.session.getModelString?.(),
 	};
@@ -808,7 +808,7 @@ function buildExecutorOptions(
 		onWakeJob: request.onWakeJob,
 		authStorage: session.authStorage,
 		modelRegistry: session.modelRegistry,
-		settings: session.settings,
+		settings: session.modelRoleSettings ?? session.settings,
 		asyncJobManager: session.asyncJobManager,
 		inheritedSessionAgents: session.getSessionAgents?.(),
 		inheritedNamedSecrets: session.getNamedSecrets?.(),

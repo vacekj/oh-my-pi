@@ -3014,6 +3014,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				}
 			},
 			getArtifactManager: () => sessionManager.getArtifactManager(),
+			// Task and other subagent-spawning tools inherit this session's role
+			// assignments; the overlay reads through to `settings` for everything else.
+			get modelRoleSettings() {
+				return session ? session.modelRoleSettings : settings;
+			},
 			settings,
 			authStorage,
 			modelRegistry,
@@ -4603,6 +4608,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				agent
 					? resolveTelemetry(agent.telemetry, agent.sessionId)
 					: resolveTelemetry(options.telemetry, providerSessionId),
+			// Hint models follow this session's role assignments (`set_model_roles`).
+			getSettings: () => (session ? session.modelRoleSettings : settings),
 		};
 		// One omp process asks the model for a hint; the others wait on the daemon and read its answer.
 		const hintLock = (job: string) => daemonMutex("routing-hints").lock(job);

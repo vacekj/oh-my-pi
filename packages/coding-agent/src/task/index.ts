@@ -824,7 +824,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				this.#isBatchEnabled(),
 				cfgTaskSteps.get(this.session.settings),
 				this.#defaultAgent(),
-				this.session.settings,
+				this.session.modelRoleSettings ?? this.session.settings,
 			);
 			return typeof plan === "string" ? undefined : plan.spawns;
 		},
@@ -1117,7 +1117,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			batchEnabled,
 			cfgTaskSteps.get(this.session.settings),
 			defaultAgent,
-			this.session.settings,
+			this.session.modelRoleSettings ?? this.session.settings,
 		);
 		if (typeof plan === "string") {
 			return createTaskModeError(plan);
