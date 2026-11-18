@@ -2,12 +2,13 @@
 import { APP_NAME, getAgentDir, isRecord } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { orderedSettings } from "../config/all-settings";
+import { getKnownRoleIds } from "../config/model-roles";
 import { type AnySetting, lookup } from "../config/registry";
 import { Settings, settings } from "../config/settings";
 import { initXdg } from "./commands/init-xdg";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 
-export type ConfigAction = "list" | "get" | "set" | "reset" | "path" | "init-xdg";
+export type ConfigAction = "list" | "get" | "set" | "reset" | "path" | "init-xdg" | "model-roles";
 
 /** Layer `list --scope` reads as written: the agent dir's `config.yml`, or the project's settings files. */
 export type ConfigScope = "global" | "project";
@@ -47,6 +48,16 @@ function fail(message: string, hint?: string): never {
 function isRedacted(setting: AnySetting, value: unknown): boolean {
 	return setting.isCredential && !!value;
 }
+
+export const CONFIG_ACTIONS: readonly ConfigAction[] = [
+	"list",
+	"get",
+	"set",
+	"reset",
+	"path",
+	"init-xdg",
+	"model-roles",
+];
 
 function formatValue(value: unknown): string {
 	if (value === undefined || value === null) return chalk.dim("(not set)");
@@ -121,6 +132,14 @@ export async function runConfigCommand(cmd: ConfigCommandArgs): Promise<void> {
 		case "path":
 			console.log(getAgentDir());
 			break;
+		case "model-roles": {
+			const roleIds = getKnownRoleIds(settings);
+			const configured = settings.getGlobalSettings().modelRoles ?? {};
+			const effective = settings.getModelRoles();
+			if (cmd.flags.json) await writeStdout(`${JSON.stringify({ roleIds, configured, effective })}\n`);
+			else for (const id of roleIds) console.log(`${id}\t${effective[id] ?? "(inherited)"}`);
+			break;
+		}
 		case "init-xdg":
 			await initXdg();
 			break;
