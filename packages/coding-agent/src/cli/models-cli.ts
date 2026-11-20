@@ -81,6 +81,8 @@ function toModelJson(model: Model<Api>) {
 		cost: { ...model.cost, input, output, cacheRead, cacheWrite },
 		pricingStatus: getModelPricingStatus(model),
 		compat: compatOverridesJson(model.compatConfig),
+		/** Where requests for the model go, when the catalog knows it. */
+		baseUrl: model.baseUrl ?? null,
 	};
 }
 
