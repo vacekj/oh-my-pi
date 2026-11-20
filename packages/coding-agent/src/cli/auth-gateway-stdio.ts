@@ -90,6 +90,56 @@ export function stdioModelResolver(
 	return id => routed.get(id) ?? registry.getAvailable("video").find(model => `${model.provider}/${model.id}` === id);
 }
 
+/**
+ * Resolves a request's model selector (`model`, or `modelId` on the pi-native
+ * stream route) to its candidates among models of the route's kind and routes
+ * each by its exact key until one answers; see {@link selectorCandidates}.
+ */
+export function stdioGatewayRoute(deps: {
+	route(req: Request): Promise<Response>;
+	routed: Map<string, Model<Api>>;
+	settings: Settings;
+	registry: Pick<ModelRegistry, "getAll" | "getAvailable"> & Partial<Pick<ModelRegistry, "hasProvider">>;
+}): (req: Request) => Promise<Response> {
+	const { routed, settings, registry } = deps;
+	return async (req: Request): Promise<Response> => {
+		const pathname = new URL(req.url).pathname;
+		// Spotlight's `model` names a Stencil Cloud model, not an omp model selector.
+		if (pathname === "/v1/spotlight") return deps.route(req);
+		// Unparseable bodies pass through for the route to reject in its own wire format.
+		const body: unknown = req.body
+			? await req
+					.clone()
+					.json()
+					.catch(() => undefined)
+			: undefined;
+		// Foreign wire formats name the model in `model`; the pi-native stream route in `modelId`.
+		const field = pathname === "/v1/pi/stream" ? "modelId" : "model";
+		if (!isRecord(body) || typeof body[field] !== "string") return deps.route(req);
+		const selector = body[field];
+		const kind = ROUTE_KINDS[pathname] ?? "chat";
+		const candidates = selectorCandidates(selector, settings, registry, kind);
+		let response = Response.json(
+			{ error: { message: `No available model matches "${selector}"`, type: "invalid_request_error" } },
+			{ status: 404 },
+		);
+		for (const model of candidates) {
+			const key = formatModelStringWithRouting(model);
+			routed.set(key, model);
+			const attempt = new Request(req.url, {
+				method: req.method,
+				headers: req.headers,
+				body: JSON.stringify({ ...body, [field]: key }),
+			});
+			response = await deps.route(attempt);
+			// 400 is the request's own fault and 499 its caller's: another model would fare no better.
+			if (response.status <= 400 || response.status === 499) return response;
+			logger.warn("auth-gateway stdio attempt failed", { selector, model: key, status: response.status });
+		}
+		return response;
+	};
+}
+
 /** Serves the gateway on stdin/stdout until stdin ends, then exits. */
 export async function runAuthGatewayStdio(): Promise<void> {
 	// Claimed before extension discovery so no in-process module can read the protocol's input.
@@ -109,39 +159,7 @@ export async function runAuthGatewayStdio(): Promise<void> {
 		resolveModel: stdioModelResolver(routed, registry),
 		listModels: () => GATEWAY_MODEL_KINDS.flatMap(kind => registry.getAvailable(kind)),
 	});
-	const route = async (req: Request): Promise<Response> => {
-		// Spotlight's `model` names a Stencil Cloud model, not an omp model selector.
-		if (new URL(req.url).pathname === "/v1/spotlight") return router.route(req, STDIO_PEER);
-		// Unparseable bodies pass through for the route to reject in its own wire format.
-		const body: unknown = req.body
-			? await req
-					.clone()
-					.json()
-					.catch(() => undefined)
-			: undefined;
-		if (!isRecord(body) || typeof body.model !== "string") return router.route(req, STDIO_PEER);
-		const selector = body.model;
-		const kind = ROUTE_KINDS[new URL(req.url).pathname] ?? "chat";
-		const candidates = selectorCandidates(selector, settings, registry, kind);
-		let response = Response.json(
-			{ error: { message: `No available model matches "${selector}"`, type: "invalid_request_error" } },
-			{ status: 404 },
-		);
-		for (const model of candidates) {
-			const key = formatModelStringWithRouting(model);
-			routed.set(key, model);
-			const attempt = new Request(req.url, {
-				method: req.method,
-				headers: req.headers,
-				body: JSON.stringify({ ...body, model: key }),
-			});
-			response = await router.route(attempt, STDIO_PEER);
-			// 400 is the request's own fault and 499 its caller's: another model would fare no better.
-			if (response.status <= 400 || response.status === 499) return response;
-			logger.warn("auth-gateway stdio attempt failed", { selector, model: key, status: response.status });
-		}
-		return response;
-	};
+	const route = stdioGatewayRoute({ route: req => router.route(req, STDIO_PEER), routed, settings, registry });
 
 	// Flushable, unlike `process.stdout`: quitting before a pipe drains truncates responses.
 	const stdout = Bun.stdout.writer();

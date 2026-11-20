@@ -506,6 +506,7 @@
 - Claude Fable launch resets now report the Fable weekly limit they clear instead of an unknown window ([#18661](https://github.com/can1357/oh-my-pi/pull/18661) by [@TheAifam5](https://github.com/TheAifam5))
 ### Added
 
+- `serveAuthGatewayStdio` streams a reply when its request line sets `"stream": true`: a head line `{id, status, contentType}`, then `{id, chunk}` lines as the body arrives, then `{id, done: true}`. Without the flag replies stay one line.
 - Providers can be given a spend budget (`setProviderSpendBudgets`); every request to them is admitted against a cross-process ledger in `spend.db` and refused with `SpendBudgetExceededError` when its worst-case cost does not fit
 ### Fixed
 
