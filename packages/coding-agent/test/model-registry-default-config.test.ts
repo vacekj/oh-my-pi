@@ -96,6 +96,23 @@ describe("ModelRegistry default custom models config", () => {
 		}
 	});
 
+	test("reads OMP_MODELS_CONFIG instead of the agent dir's models.yml when it is set", async () => {
+		await writeProviders(fx.dir.join("models.yml"), { "agent-dir-provider": customProvider("agent-model") });
+		const routedPath = await writeProviders(fx.dir.join("elsewhere", "routed.yml"), {
+			"routed-provider": { ...customProvider("routed-model"), baseUrl: "http://127.0.0.1:47800" },
+		});
+		const previous = process.env.OMP_MODELS_CONFIG;
+		process.env.OMP_MODELS_CONFIG = routedPath;
+		try {
+			const registry = new ModelRegistry(fx.auth);
+			expect(registry.find("routed-provider", "routed-model")?.baseUrl).toBe("http://127.0.0.1:47800");
+			expect(registry.find("agent-dir-provider", "agent-model")).toBeUndefined();
+		} finally {
+			if (previous === undefined) delete process.env.OMP_MODELS_CONFIG;
+			else process.env.OMP_MODELS_CONFIG = previous;
+		}
+	});
+
 	test("retains STB decoder metadata on a renamed custom provider and loads Bedrock cache capabilities from an override", async () => {
 		const compat = {
 			promptCacheMode: "explicit",
