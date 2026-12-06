@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import * as AIError from "@oh-my-pi/pi-ai/error";
-import { describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
 	Effort,
 	type ModelUsageHealth,
@@ -61,10 +61,11 @@ import { type } from "@oh-my-pi/omptype";
 import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
 import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
 import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { type MockResponse, createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { parseModelPattern, formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import {
 	type ServingModel,
@@ -3730,6 +3731,40 @@ describe("AgentSession retry fallback", () => {
 	});
 
 	describe("retry.maxElapsedMs", () => {
+		// These tests build their sessions directly over the shared harness registry.
+		let session: AgentSession | undefined;
+		let modelRegistry: ModelRegistry;
+		let authStorage: AuthStorage;
+		beforeEach(() => {
+			modelRegistry = h.registry;
+			authStorage = h.authStorage;
+		});
+		afterEach(async () => {
+			await session?.dispose();
+			session = undefined;
+		});
+		const getLastAssistantMessage = lastAssistant;
+		type RetryStart = Extract<AgentSessionEvent, { type: "auto_retry_start" }>;
+		type RetryEnd = Extract<AgentSessionEvent, { type: "auto_retry_end" }>;
+		function trackRetryEvents(live: AgentSession): { retryStartEvents: RetryStart[]; retryEndEvents: RetryEnd[] } {
+			const retryStartEvents: RetryStart[] = [];
+			const retryEndEvents: RetryEnd[] = [];
+			live.subscribe(event => {
+				if (event.type === "auto_retry_start") retryStartEvents.push(event);
+				if (event.type === "auto_retry_end") retryEndEvents.push(event);
+			});
+			return { retryStartEvents, retryEndEvents };
+		}
+		function emptyUsage(): AssistantMessage["usage"] {
+			return {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			};
+		}
 		const transientError = "503 service unavailable: overloaded_error";
 		const primarySelector = "anthropic/claude-sonnet-4-5";
 		const fallbackSelector = "openai/gpt-4o-mini";

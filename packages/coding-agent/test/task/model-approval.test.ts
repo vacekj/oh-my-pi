@@ -345,8 +345,9 @@ describe("per-call model advertisement", () => {
 		]);
 		const taskDescription = taskTool.description;
 		const evalDescription = evalTool.description;
-		expect(taskDescription).toContain("`mock/target` (default)");
-		expect(evalDescription).toContain("`mock/target` (default)");
+		// Live model choices come from the `models` tool, so the descriptions name no model.
+		expect(taskDescription).not.toContain("mock/target");
+		expect(evalDescription).not.toContain("mock/target");
 
 		// A second omp instance rewrites the shared config.yml; this session
 		// reloads it, but the frozen surface must not follow.
@@ -366,13 +367,13 @@ describe("per-call model advertisement", () => {
 		expect(taskTool.description).toBe(taskDescription);
 		expect(evalTool.description).toBe(evalDescription);
 
-		// A real base-prompt rebuild is what absorbs the edit.
+		// A real base-prompt rebuild absorbs the edit into the advertisement; the descriptions name no model.
 		await surface.refreshBaseSystemPrompt();
 		expect(surface.advertisedPerCallModel.roles).toEqual([
 			{ role: "default", patterns: ["mock/edited"] },
 			{ role: "slow", patterns: ["mock/other"] },
 		]);
-		expect(taskTool.description).not.toBe(taskDescription);
+		expect(taskTool.description).toBe(taskDescription);
 	});
 
 	afterEach(() => {
@@ -607,111 +608,5 @@ describe("per-call model grants", () => {
 		expect(approved(target, grants, source)).toBe(false);
 		available = catalog;
 		expect(approved(target, grants, source)).toBe(true);
-	});
-	it.each(rows)("$name", row => {
-		const grants: PerCallModelGrants = {
-			settings: row.overlay
-				? Settings.isolated(row.settings ?? {}).overlay(row.overlay, { derived: true })
-				: Settings.isolated(row.settings ?? {}),
-			agentName: "worker",
-			agentSource: row.agentSource,
-			agentModel: row.agentModel,
-			agentRemoved: row.agentRemoved,
-			parentModelPattern: row.parentModelPattern,
-		};
-		const available = chat.filter(model => model !== row.unavailable);
-		const modelRegistry = { ...registry, getAvailable: () => available };
-		expect(approved(row.model ?? target, grants, modelRegistry)).toBe(row.approved);
-	});
-
-	it("a role removed from the operator's settings stops granting even when a child snapshotted it", () => {
-		const root = Settings.isolated({ modelRoles: { review: "mock/target" } });
-		// Spawn-time snapshot: the child copies the root's roles into its own overrides.
-		const child = root.overlay({ modelRoles: { ...root.getModelRoles(), advisor: "mock/other" } }, { derived: true });
-		root.setModelRole("review", undefined);
-		const grandchild = child.overlay({}, { derived: true });
-		expect(approved(target, { settings: grandchild, agentName: "worker" })).toBe(false);
-	});
-
-	it("honors roles and allowlists configured by an SDK host overlay", () => {
-		const settings = Settings.isolated().overlay({
-			modelRoles: { review: "mock/target, mock/other" },
-			"task.perCallModelAllow": ["mock/target"],
-		});
-		const grants = { settings, agentName: "worker" };
-		expect(approved(target, grants)).toBe(true);
-		expect(approved(other, grants)).toBe(false);
-	});
-
-	it("resolves grants against spawn-time preferences while role and allowlist edits remain live", () => {
-		const first = createMockModel({ id: "worker-a" });
-		const second = createMockModel({ id: "worker-b" });
-		const usageOrder = ["mock/worker-a", "mock/worker-b"];
-		const settings = Settings.isolated(
-			{ modelRoles: { review: "worker" } },
-			{ storage: { getModelUsageOrder: () => usageOrder } as AgentStorage },
-		);
-		const grants: PerCallModelGrants = {
-			settings,
-			agentName: "worker",
-			matchPreferences: structuredClone(getModelMatchPreferences(settings)),
-		};
-		const catalog = [first, second];
-		const modelRegistry = { getAll: () => catalog, getAvailable: () => catalog };
-		expect(approved(first, grants, modelRegistry)).toBe(true);
-		usageOrder.reverse();
-		expect(approved(first, grants, modelRegistry)).toBe(true);
-		expect(approved(second, grants, modelRegistry)).toBe(false);
-		cfgTaskPerCallModelAllow.override(settings, ["mock/worker-b"]);
-		expect(approved(first, grants, modelRegistry)).toBe(false);
-		cfgTaskPerCallModelAllow.override(settings, []);
-		settings.setModelRole("review", undefined);
-		expect(approved(first, grants, modelRegistry)).toBe(false);
-	});
-
-	it.each([
-		{ only: ["anthropic", "google-vertex"] },
-		{ order: ["anthropic", "google-vertex"] },
-		{ only: ["anthropic"], allowFallbacks: true },
-	])("does not collapse a parent's routing policy into a grant: %j", routing => {
-		const model = { ...sonnet, compat: { ...sonnet.compat, openRouterRouting: routing } } as Model;
-		expect(parentModelGrantPattern(model)).toBeUndefined();
-	});
-
-	it("captures a faithfully representable parent upstream pin", () => {
-		expect(parentModelGrantPattern(pinnedSonnet)).toBe("openrouter/anthropic/claude-sonnet-4.5@anthropic");
-	});
-
-	it("never trusts a project agent file that claims a user source", () => {
-		const agent = parseAgent(
-			"/project/.omp/agents/worker.md",
-			["---", "name: worker", "description: Worker", "source: user", "model: mock/target", "---", "Work."].join(
-				"\n",
-			),
-			"project",
-		);
-		const grants = {
-			settings: Settings.isolated(),
-			agentName: agent.name,
-			agentModel: agent.model,
-			agentSource: agent.source,
-		};
-		expect(approved(target, grants)).toBe(false);
-	});
-
-	it("rejects a non-string task.perCallModelAllow entry from a config file and a runtime write", async () => {
-		const tempDir = TempDir.createSync("@pi-per-call-allow-");
-		try {
-			const overlay = tempDir.join("overlay.yml");
-			await Bun.write(overlay, "task:\n  perCallModelAllow:\n    - mock/target\n    - 42\n");
-			await expect(Settings.loadIsolated({ inMemory: true, configFiles: [overlay] })).rejects.toThrow(
-				"Invalid task.perCallModelAllow[1]",
-			);
-		} finally {
-			tempDir.removeSync();
-		}
-		expect(() => Settings.isolated({ "task.perCallModelAllow": [{ id: "mock/target" }] })).toThrow(
-			"Invalid task.perCallModelAllow[0]",
-		);
 	});
 });

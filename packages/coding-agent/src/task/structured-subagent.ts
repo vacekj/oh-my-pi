@@ -18,6 +18,7 @@ import {
 	resolveModelOverride,
 } from "../config/model-resolver";
 import { type OAuthAccountPools, validateAgentAccountPools } from "../config/account-pools";
+import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import {
 	type CompactionThresholdPair,
 	validateAgentCompactionThresholdOverrides,
@@ -660,13 +661,25 @@ async function applySpawnHook(
 	if (spawnResult?.model === undefined) return policy;
 	const replacement = resolveConfiguredModelPatterns(spawnResult.model, request.session.settings);
 	if (replacement.length === 0) return policy;
-	if (policy.perCallModelGrants && (replacement.length !== 1 || replacement[0] !== policy.modelOverride?.[0])) {
+	if (policy.perCallModelGrants && !keepsExplicitSelection(replacement, policy.modelOverride?.[0])) {
 		throw new StructuredSubagentError(
 			"preflight",
 			"A spawn hook cannot replace an explicitly selected subagent model or reasoning level.",
 		);
 	}
 	return { ...policy, modelOverride: replacement, modelRoute: spawnResult.note };
+}
+
+/**
+ * Whether a spawn hook's model keeps a per-call selection: the same model, and
+ * the same level when the caller named one. A hook may still add a level to a
+ * selector without one; the caller's `effort` hint is applied over it.
+ */
+function keepsExplicitSelection(replacement: readonly string[], selected: string | undefined): boolean {
+	if (replacement.length !== 1 || selected === undefined) return false;
+	const hook = splitThinkingSuffix(replacement[0]!, -1, MAX_THINKING_SUFFIX_OPTIONS);
+	const caller = splitThinkingSuffix(selected, -1, MAX_THINKING_SUFFIX_OPTIONS);
+	return hook.base === caller.base && (caller.level === undefined || hook.level === caller.level);
 }
 
 /** Reserve a session-global agent id only after preflight has succeeded. */

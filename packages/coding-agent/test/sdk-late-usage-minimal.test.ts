@@ -120,24 +120,6 @@ describe("SDK delayed quota error after a provider switch", () => {
 	});
 
 	it("does not charge the old provider's bounded recovery window to the selected model", async () => {
-		registerMockApi(SOURCE);
-		const root = TempDir.createSync("@pi-sdk-late-window-");
-		cleanups.push(() => root.removeSync());
-		const auth = createInMemoryAuthStorage();
-		cleanups.push(() => auth.close());
-		auth.keys.setRuntime("openai-codex", "test-key");
-		auth.keys.setRuntime("anthropic", "test-key");
-		const settings = Settings.isolated({
-			"retry.enabled": true,
-			"retry.maxRetries": 2,
-			"retry.maxElapsedMs": 60_000,
-			"retry.baseDelayMs": 1,
-			"retry.maxDelayMs": 100,
-			"retry.modelFallback": false,
-			"compaction.enabled": false,
-			"todo.enabled": false,
-		});
-		const registry = new ModelRegistry(auth, root.join("models.yml"), { settings });
 		const secondStarted = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const calls: string[] = [];
@@ -166,26 +148,14 @@ describe("SDK delayed quota error after a provider switch", () => {
 				return { content: ["recovered"], stopReason: "stop" };
 			},
 		});
-		const { session } = await createAgentSession({
-			cwd: root.path(),
-			agentDir: root.path(),
-			modelRegistry: registry,
-			model: oldModel,
-			getApiKey: () => "test-key",
-			sessionManager: SessionManager.inMemory(root.path()),
-			settings,
-			disableExtensionDiscovery: true,
-			skills: [],
-			contextFiles: [],
-			promptTemplates: [],
-			slashCommands: [],
-			enableMCP: false,
-			enableLsp: false,
-			skipPythonPreflight: true,
-			cacheWarming: false,
+		const { session } = await start(oldModel, {
+			"retry.enabled": true,
+			"retry.maxRetries": 2,
+			"retry.maxElapsedMs": 60_000,
+			"retry.baseDelayMs": 1,
+			"retry.maxDelayMs": 100,
+			"retry.modelFallback": false,
 		});
-		cleanups.push(() => session.dispose());
-		vi.spyOn(auth.limits, "markReached").mockResolvedValue({ switched: false });
 		const prompting = session.prompt("hello");
 		try {
 			await secondStarted.promise;
