@@ -164,7 +164,8 @@ describe("createTools", () => {
 			ok: false,
 			reason: "missing python",
 		});
-		expect(await toolNames({}, {}, ["eval"])).toEqual(["eval"]);
+		// `models` rides along with an eval that loads.
+		expect(await toolNames({}, {}, ["eval"])).toEqual(["eval", "models"]);
 	});
 
 	it("keeps an explicit tool list top-level when it omits bash", async () => {

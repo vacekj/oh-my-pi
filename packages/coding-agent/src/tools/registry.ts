@@ -771,7 +771,9 @@ async function buildBuiltinToolPlan(
 	// Auto-include AST counterparts when their text-based sibling is present.
 	// Restricted callers own the active list and must not have it widened.
 	if (requestedTools && !restrictToolNames) {
-		if ((requestedTools.includes("task") || requestedTools.includes("eval")) && !requestedTools.includes("models")) {
+		// `models` lists what task and eval may select: added only beside one of them that will load.
+		const selectsModels = requestedTools.includes("task") || (requestedTools.includes("eval") && allowEval);
+		if (selectsModels && !requestedTools.includes("models")) {
 			requestedTools.push("models");
 		}
 		if (
