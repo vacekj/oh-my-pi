@@ -69,7 +69,9 @@ export async function compileCodingAgent(options: CodingAgentCompileOptions): Pr
 			root: options.repoRoot,
 			external: [...COMPILED_EXTERNAL_DEPENDENCIES],
 			files: {
-				...(options.native ? await embeddedAddonFiles({ ...options.native, cacheDir: options.nativeCacheDir }) : {}),
+				...(options.native
+					? await embeddedAddonFiles({ ...options.native, cacheDir: options.nativeCacheDir })
+					: {}),
 				...(await embeddedRelayExtensionFiles()),
 			},
 			define: {

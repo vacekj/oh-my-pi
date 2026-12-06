@@ -1145,16 +1145,20 @@ export class TurnRecovery {
 				const bookkeepingTimeout = AbortSignal.timeout(USAGE_LIMIT_BOOKKEEPING_TIMEOUT_MS);
 				try {
 					const outcome = await this.#awaitRecoveryOperation(
-						this.#host.modelRegistry.authStorage.limits.markReached(activeModel.provider, this.#host.sessionId(), {
-							retryAfterMs,
-							// Provider-stated timing only when the error text parsed;
-							// the 30-minute fallback is a guess.
-							providerTimed: parsedRetryAfterMs !== undefined,
-							modelScoped: AIError.isModelScopedLimit(message),
-							baseUrl: activeModel.baseUrl,
-							modelId: activeModel.id,
-							signal: bookkeepingTimeout,
-						}),
+						this.#host.modelRegistry.authStorage.limits.markReached(
+							activeModel.provider,
+							this.#host.sessionId(),
+							{
+								retryAfterMs,
+								// Provider-stated timing only when the error text parsed;
+								// the 30-minute fallback is a guess.
+								providerTimed: parsedRetryAfterMs !== undefined,
+								modelScoped: AIError.isModelScopedLimit(message),
+								baseUrl: activeModel.baseUrl,
+								modelId: activeModel.id,
+								signal: bookkeepingTimeout,
+							},
+						),
 						this.#host.unexpectedStopAbortSignal?.(),
 					);
 					const recordedOutcome: UsageLimitOutcome = {

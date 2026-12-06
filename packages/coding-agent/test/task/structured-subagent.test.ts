@@ -882,22 +882,25 @@ describe("per-call model preflight", () => {
 		expect(error).toMatchObject({ kind: "preflight", message: expect.stringMatching(message) });
 	});
 
-	it.each(["task", "eval"] as const)("lets an explicit %s model override every configured default", async invocationKind => {
-		mockDiscovery({ ...AGENT, model: ["mock/frontmatter"] });
-		const caller = perCallSession({
-			config: {
-				"task.modelAccess": "available",
-				"task.defaultModel": "mock/global",
-				"task.agentModelOverrides": { worker: "mock/agent-default" },
-			},
-		});
-		const selected = await resolveEffectiveSubagentPolicy(
-			request({ session: caller, invocationKind, perCallModel: "mock/target:high" }),
-		);
-		expect(selected.modelOverride).toEqual(["mock/target:high"]);
-		const omitted = await resolveEffectiveSubagentPolicy(request({ session: caller, invocationKind }));
-		expect(omitted.modelOverride).toEqual(["mock/agent-default"]);
-	});
+	it.each(["task", "eval"] as const)(
+		"lets an explicit %s model override every configured default",
+		async invocationKind => {
+			mockDiscovery({ ...AGENT, model: ["mock/frontmatter"] });
+			const caller = perCallSession({
+				config: {
+					"task.modelAccess": "available",
+					"task.defaultModel": "mock/global",
+					"task.agentModelOverrides": { worker: "mock/agent-default" },
+				},
+			});
+			const selected = await resolveEffectiveSubagentPolicy(
+				request({ session: caller, invocationKind, perCallModel: "mock/target:high" }),
+			);
+			expect(selected.modelOverride).toEqual(["mock/target:high"]);
+			const omitted = await resolveEffectiveSubagentPolicy(request({ session: caller, invocationKind }));
+			expect(omitted.modelOverride).toEqual(["mock/agent-default"]);
+		},
+	);
 
 	it("uses the global default for general-purpose agents without replacing specialist defaults", async () => {
 		const caller = perCallSession({ config: { "task.defaultModel": "mock/global:high" } });
@@ -916,9 +919,9 @@ describe("per-call model preflight", () => {
 		const caller = perCallSession({ config: { "task.modelAccess": "available" } });
 		caller.emitBeforeSubagentSpawn = async () => ({ model: "mock/another:high" });
 		const dispatch = vi.spyOn(executorModule, "runSubprocess");
-		await expect(runStructuredSubagent(request({ session: caller, perCallModel: "mock/target:high" }))).rejects.toThrow(
-			"cannot replace an explicitly selected",
-		);
+		await expect(
+			runStructuredSubagent(request({ session: caller, perCallModel: "mock/target:high" })),
+		).rejects.toThrow("cannot replace an explicitly selected");
 		expect(dispatch).not.toHaveBeenCalled();
 	});
 

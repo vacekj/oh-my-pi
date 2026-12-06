@@ -131,9 +131,7 @@ describe("prompt filter over RPC", () => {
 			expect(block.slice(cursor).trim()).toBe("");
 		});
 		const tools = systemPromptSources.sections.find(section => section.id === "tools");
-		expect(systemPrompt[tools!.block].slice(tools!.start, tools!.end)).toBe(
-			"# Tool Inventory\nread, bash",
-		);
+		expect(systemPrompt[tools!.block].slice(tools!.start, tools!.end)).toBe("# Tool Inventory\nread, bash");
 	}, 60000);
 
 	test("set_prompt_filter rebuilds the prompt, so the next get_state reflects it, and leaves the tools alone", async () => {

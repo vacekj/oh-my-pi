@@ -43,10 +43,7 @@ import {
 	cfgInlineToolDescriptors,
 	cfgRetryModelFallback,
 } from "@oh-my-pi/pi-coding-agent/session/settings";
-import {
-	cfgTodoReminders,
-	cfgTodoRemindersMax,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgTodoReminders, cfgTodoRemindersMax } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import {
 	cfgTaskMaxConcurrency,
 	cfgTaskEnableEffort,

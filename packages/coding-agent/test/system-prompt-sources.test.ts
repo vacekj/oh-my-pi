@@ -335,7 +335,11 @@ describe("system prompt section manifest", () => {
 	it("declares every template section in the template, with its line range", async () => {
 		await inEmptyHome(async cwd => {
 			const result = await buildSystemPrompt(
-				build(cwd, ALL_TOOLS, { mountedCommands: [{ name: "probe", summary: "s" }], toolCommandDocs: "d", model: "m" }),
+				build(cwd, ALL_TOOLS, {
+					mountedCommands: [{ name: "probe", summary: "s" }],
+					toolCommandDocs: "d",
+					model: "m",
+				}),
 			);
 			const templates = new Map<string, string[]>();
 			const sections = (result.manifest?.sections ?? []).filter(section => section.kind === "template");

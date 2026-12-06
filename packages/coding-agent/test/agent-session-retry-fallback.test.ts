@@ -14,7 +14,6 @@ import {
 	type FetchImpl,
 	type Message,
 } from "@oh-my-pi/pi-ai";
-import { CodexApiError } from "@oh-my-pi/pi-ai/providers/openai-codex/response-handler";
 import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
 import { isCursorExecResolved, kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
